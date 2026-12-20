@@ -1,3 +1,4 @@
+import 'package:bindala_undercover/core/services/app_update_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -88,6 +89,16 @@ class HowToPlayPage extends StatelessWidget {
                     step: '03',
                     title: 'Diskusi & Voting',
                     description: 'Pilih satu pemain yang paling mencurigakan untuk dieliminasi dari ronde.',
+                  ),
+                  const SizedBox(height: AppSpacing.gutterXl),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.system_update_alt_outlined),
+                      title: const Text('Pembaruan Aplikasi'),
+                      subtitle: const Text('Cek rilis terbaru di GitHub'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => AppUpdateConfig.checkManual(context),
+                    ),
                   ),
                 ],
               ),

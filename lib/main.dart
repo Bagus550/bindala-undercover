@@ -1,7 +1,9 @@
+import 'package:bindala_undercover/features/game/domain/entities/role_type.dart';
 import 'package:bindala_undercover/features/game/presentation/pages/Elimination_Reveal_Page.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'core/services/sfx_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/game/data/datasources/local_word_datasource.dart';
 import 'features/game/data/repositories/word_repository_impl.dart';
@@ -17,8 +19,9 @@ import 'features/game/presentation/pages/reveal_page.dart';
 import 'features/game/presentation/pages/round_report_page.dart';
 import 'features/game/presentation/pages/voting_page.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SfxService.instance.init();
 
   final wordRepository = WordRepositoryImpl(AssetWordDataSource());
   final startGameUseCase = StartGameUseCase(wordRepository);
@@ -55,37 +58,68 @@ class GameFlowHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocConsumer<GameCubit, GameState>(
-      listenWhen: (prev, curr) =>
-          prev.errorMessage != curr.errorMessage && curr.errorMessage != null,
-      listener: (context, state) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(state.errorMessage!)));
-      },
-      builder: (context, state) {
-        if (state.isLoading && state.players.isEmpty) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<GameCubit, GameState>(
+          listenWhen: (prev, curr) =>
+              prev.errorMessage != curr.errorMessage &&
+              curr.errorMessage != null,
+          listener: (context, state) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(state.errorMessage!)));
+          },
+        ),
+        BlocListener<GameCubit, GameState>(
+          listenWhen: (prev, curr) =>
+              (prev.phase != curr.phase &&
+                  curr.phase == RoundPhase.eliminationReveal) ||
+              (prev.phase == RoundPhase.reveal &&
+                  curr.phase == RoundPhase.reveal &&
+                  prev.revealIndex != curr.revealIndex) ||
+              prev.lastEliminatedPlayer?.id != curr.lastEliminatedPlayer?.id,
+          listener: (context, state) {
+            final sfx = SfxService.instance;
 
-        return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          switchInCurve: Curves.easeOutCubic,
-          child: KeyedSubtree(
-            key: ValueKey(state.phase),
-            child: switch (state.phase) {
-              RoundPhase.lobby => const LobbyPage(),
-              RoundPhase.reveal => const RevealPage(),
-              RoundPhase.discussion => const DiscussionPage(),
-              RoundPhase.voting => const VotingPage(),
-              RoundPhase.eliminationReveal => const EliminationRevealPage(),
-              RoundPhase.mrWhiteGuess => const MrWhiteGuessPage(),
-              RoundPhase.gameOver => const RoundReportPage(),
-            },
-          ),
-        );
-      },
+            final eliminated = state.lastEliminatedPlayer;
+            if (state.phase == RoundPhase.eliminationReveal &&
+                eliminated != null &&
+                eliminated.role == RoleType.civilian) {
+              sfx.play(SfxCue.wrongElimination);
+              return;
+            }
+
+            if (state.phase == RoundPhase.reveal && state.revealIndex > 0) {
+              sfx.play(SfxCue.cardFlip);
+            }
+          },
+        ),
+      ],
+      child: BlocBuilder<GameCubit, GameState>(
+        builder: (context, state) {
+          if (state.isLoading && state.players.isEmpty) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            switchInCurve: Curves.easeOutCubic,
+            child: KeyedSubtree(
+              key: ValueKey(state.phase),
+              child: switch (state.phase) {
+                RoundPhase.lobby => const LobbyPage(),
+                RoundPhase.reveal => const RevealPage(),
+                RoundPhase.discussion => const DiscussionPage(),
+                RoundPhase.voting => const VotingPage(),
+                RoundPhase.eliminationReveal => const EliminationRevealPage(),
+                RoundPhase.mrWhiteGuess => const MrWhiteGuessPage(),
+                RoundPhase.gameOver => const RoundReportPage(),
+              },
+            ),
+          );
+        },
+      ),
     );
   }
 }

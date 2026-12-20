@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bindala_undercover/core/services/sfx_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -7,6 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../domain/entities/player.dart';
+import '../../domain/entities/round_phase.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
 import '../widgets/player_avatar.dart';
@@ -19,108 +21,158 @@ class DiscussionPage extends StatefulWidget {
   State<DiscussionPage> createState() => _DiscussionPageState();
 }
 
-class _DiscussionPageState extends State<DiscussionPage> {
+class _DiscussionPageState extends State<DiscussionPage>
+    with WidgetsBindingObserver {
   static const int _defaultSeconds = 120;
 
   Timer? _timer;
+  DateTime? _endTime;
   int _remainingSeconds = _defaultSeconds;
   bool _isRunning = false;
 
-  int _trackedRound = -1;
-  bool? _trackedUseTimer;
+  late int _trackedRound;
   int _turnIndex = 0;
   int _completedRounds = 0;
   int _turnSequence = 0; // Naik terus tiap ganti giliran/putaran
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = context.read<GameCubit>().state;
+    _trackedRound = state.roundNumber;
+    if (state.useTimer && state.phase == RoundPhase.discussion) {
+      _startTimer(resetDuration: true, notify: false);
+    }
+  }
+
+  @override
   void dispose() {
-    _stopTimer();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopTimer(notify: false);
     super.dispose();
   }
 
-  void _stopTimer() {
-    _timer?.cancel();
-    _timer = null;
-    _isRunning = false;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isRunning) {
+      _syncRemainingFromClock();
+    }
   }
 
-  void _startTimer({bool resetDuration = false}) {
+  void _stopTimer({bool notify = true}) {
+    _timer?.cancel();
+    _timer = null;
+    _endTime = null;
+    _isRunning = false;
+    if (notify && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _handleTimerTick(int remainingSeconds) {
+    if (remainingSeconds == 10) {
+      SfxService.instance.play(SfxCue.countdown);
+    }
+  }
+
+  void _forceEnterVoting() {
+    SfxService.instance.stop();
+    if (!mounted) return;
+    context.read<GameCubit>().startVoting();
+  }
+
+  void _syncRemainingFromClock() {
+    if (!mounted || !_isRunning || _endTime == null) return;
+
+    final remainingMs = _endTime!.difference(DateTime.now()).inMilliseconds;
+    final nextRemaining = remainingMs <= 0
+        ? 0
+        : (remainingMs / 1000).ceil().clamp(0, _defaultSeconds);
+
+    if (nextRemaining == _remainingSeconds) return;
+
+    if (nextRemaining <= 0) {
+      _timer?.cancel();
+      _timer = null;
+      _endTime = null;
+      setState(() {
+        _remainingSeconds = 0;
+        _isRunning = false;
+      });
+      _forceEnterVoting();
+    } else {
+      setState(() => _remainingSeconds = nextRemaining);
+      _handleTimerTick(nextRemaining);
+    }
+  }
+
+  void _startTimer({bool resetDuration = false, bool notify = true}) {
     _timer?.cancel();
     if (resetDuration) {
       _remainingSeconds = _defaultSeconds;
     }
     if (_remainingSeconds <= 0) {
       _isRunning = false;
+      _endTime = null;
+      if (notify && mounted) {
+        setState(() {});
+      }
       return;
     }
 
     _isRunning = true;
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-      if (_remainingSeconds <= 1) {
-        timer.cancel();
-        _timer = null;
-        setState(() {
-          _remainingSeconds = 0;
-          _isRunning = false;
-        });
-      } else {
-        setState(() => _remainingSeconds--);
-      }
-    });
-  }
-
-  void _syncRoundAndTimer(int roundNumber, bool useTimer) {
-    final roundChanged = _trackedRound != roundNumber;
-    final timerModeChanged = _trackedUseTimer != useTimer;
-
-    if (!roundChanged && !timerModeChanged) return;
-
-    final previousRound = _trackedRound;
-    _trackedRound = roundNumber;
-    _trackedUseTimer = useTimer;
-
-    if (roundChanged) {
-      _turnIndex = 0;
-      _completedRounds = 0;
-      _turnSequence += 1;
+    _endTime = DateTime.now().add(Duration(seconds: _remainingSeconds));
+    if (notify && mounted) {
+      setState(() {});
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!useTimer) {
-        _stopTimer();
-        setState(() => _remainingSeconds = _defaultSeconds);
-        return;
-      }
-
-      final shouldReset =
-          previousRound != roundNumber || _remainingSeconds <= 0;
-      setState(() {
-        if (shouldReset) {
-          _remainingSeconds = _defaultSeconds;
-        }
-      });
-      _startTimer(resetDuration: shouldReset);
-    });
+    _timer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => _syncRemainingFromClock(),
+    );
   }
 
-  void _toggleTimer() {
-    if (_isRunning) {
+  void _handleStateSync(GameState state) {
+    if (state.phase != RoundPhase.discussion) {
       _stopTimer();
-      setState(() {});
       return;
     }
 
-    setState(() {
-      if (_remainingSeconds <= 0) {
-        _remainingSeconds = _defaultSeconds;
+    final roundChanged = _trackedRound != state.roundNumber;
+    if (roundChanged) {
+      _trackedRound = state.roundNumber;
+      setState(() {
+        _turnIndex = 0;
+        _completedRounds = 0;
+        _turnSequence += 1;
+      });
+      if (state.useTimer) {
+        _startTimer(resetDuration: true);
+      } else {
+        _stopTimer(notify: false);
+        setState(() => _remainingSeconds = _defaultSeconds);
       }
-    });
-    _startTimer();
+      return;
+    }
+
+    if (!state.useTimer) {
+      _stopTimer(notify: false);
+      SfxService.instance.stop();
+      setState(() => _remainingSeconds = _defaultSeconds);
+    } else if (!_isRunning && _timer == null) {
+      _startTimer(resetDuration: _remainingSeconds <= 0);
+    }
+  }
+
+  void _toggleTimer() {
+    SfxService.instance.play(SfxCue.subtleTick);
+    if (_isRunning) {
+      _stopTimer();
+      return;
+    }
+
+    _startTimer(resetDuration: _remainingSeconds <= 0);
   }
 
   void _advanceTurn(List<Player> alivePlayers) {
@@ -136,6 +188,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
         _completedRounds += 1;
       }
     });
+
+    SfxService.instance.play(SfxCue.cardFlip);
   }
 
   String _formatTimer(int seconds) {
@@ -148,11 +202,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return BlocBuilder<GameCubit, GameState>(
+    return BlocConsumer<GameCubit, GameState>(
+      listenWhen: (prev, curr) =>
+          prev.roundNumber != curr.roundNumber ||
+          prev.useTimer != curr.useTimer ||
+          prev.phase != curr.phase,
+      listener: (context, state) => _handleStateSync(state),
       builder: (context, state) {
         final cubit = context.read<GameCubit>();
         final alivePlayers = state.alivePlayers;
-        _syncRoundAndTimer(state.roundNumber, state.useTimer);
 
         if (alivePlayers.isEmpty) {
           return const Scaffold(
@@ -202,41 +260,56 @@ class _DiscussionPageState extends State<DiscussionPage> {
                         ),
                       ),
                       if (state.useTimer)
-                        OutlinedButton.icon(
-                          onPressed: _toggleTimer,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 40),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.gutterMd,
-                            ),
-                            side: const BorderSide(color: AppColors.primary),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.timer_outlined,
-                            size: 18,
-                            color: AppColors.primary,
-                          ),
-                          label: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _formatTimer(_remainingSeconds),
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: AppColors.primary,
-                                  fontWeight: FontWeight.w700,
+                        Builder(
+                          builder: (context) {
+                            final isWarning = _remainingSeconds <= 10;
+                            final timerColor = isWarning
+                                ? AppColors.error
+                                : AppColors.primary;
+                            final statusIcon = _remainingSeconds <= 0
+                                ? Icons.refresh
+                                : (_isRunning ? Icons.pause : Icons.play_arrow);
+
+                            return OutlinedButton.icon(
+                              onPressed: _toggleTimer,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 40),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.gutterMd,
+                                ),
+                                side: BorderSide(color: timerColor),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              Icon(
-                                _isRunning ? Icons.pause : Icons.play_arrow,
+                              icon: Icon(
+                                Icons.timer_outlined,
                                 size: 18,
-                                color: AppColors.primary,
+                                color: timerColor,
                               ),
-                            ],
-                          ),
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _formatTimer(_remainingSeconds),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      color: timerColor,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    statusIcon,
+                                    size: 18,
+                                    color: timerColor,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
                         ),
                     ],
                   ),
@@ -435,10 +508,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   secondaryButton: OutlinedButton.icon(
                     onPressed: canVote
                         ? () {
-                            _stopTimer();
+                            _stopTimer(notify: false);
+                            SfxService.instance.play(SfxCue.subtleTick);
                             cubit.startVoting();
                           }
                         : null,
+
                     icon: const Icon(Icons.how_to_vote_outlined),
                     label: const Text('Lanjut ke Voting'),
                   ),

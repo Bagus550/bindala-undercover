@@ -1,3 +1,4 @@
+import 'package:bindala_undercover/core/services/sfx_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -102,9 +103,13 @@ class RevealPage extends StatelessWidget {
                             ),
                             child: InkWell(
                               borderRadius: AppRadii.mdRadius,
-                              onTap: () => cubit.setCurrentRoleRevealed(
-                                !state.isCurrentRoleRevealed,
-                              ),
+                              onTap: () {
+                                SfxService.instance.play(SfxCue.cardFlip);
+                                cubit.setCurrentRoleRevealed(
+                                  !state.isCurrentRoleRevealed,
+                                );
+                              },
+
                               child: Padding(
                                 padding: const EdgeInsets.all(
                                   AppSpacing.gutterXl,

@@ -1,5 +1,4 @@
-import 'dart:async';
-
+import 'package:bindala_undercover/core/services/sfx_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -26,7 +25,6 @@ class _EliminationRevealPageState extends State<EliminationRevealPage>
   late final Animation<double> _fade;
   late final Animation<double> _scale;
   late final Animation<Offset> _slide;
-  Timer? _autoNextTimer;
   bool _completed = false;
 
   @override
@@ -47,19 +45,17 @@ class _EliminationRevealPageState extends State<EliminationRevealPage>
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
 
     _controller.forward();
-    _autoNextTimer = Timer(const Duration(milliseconds: 2800), _finishReveal);
   }
 
   void _finishReveal() {
     if (!mounted || _completed) return;
     _completed = true;
-    _autoNextTimer?.cancel();
+    SfxService.instance.play(SfxCue.subtleTick);
     context.read<GameCubit>().completeEliminationReveal();
   }
 
   @override
   void dispose() {
-    _autoNextTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }

@@ -1,3 +1,4 @@
+import 'package:bindala_undercover/core/services/sfx_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -87,9 +88,14 @@ class _VotingPageState extends State<VotingPage> {
                               borderRadius: AppRadii.mdRadius,
                               onTap: state.isLoading
                                   ? null
-                                  : () => setState(
-                                      () => _selectedTargetId = player.id,
-                                    ),
+                                  : () {
+                                      SfxService.instance.play(
+                                        SfxCue.subtleTick,
+                                      );
+                                      setState(
+                                        () => _selectedTargetId = player.id,
+                                      );
+                                    },
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: AppSpacing.gutterLg,
@@ -171,7 +177,12 @@ class _VotingPageState extends State<VotingPage> {
                     ),
                   ),
                   secondaryButton: OutlinedButton(
-                    onPressed: state.isLoading ? null : cubit.skipVotingTie,
+                    onPressed: state.isLoading
+                        ? null
+                        : () {
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.skipVotingTie();
+                          },
                     child: const Text('Voting Seri (Lanjut Ronde)'),
                   ),
                 ),
