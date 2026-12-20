@@ -1,0 +1,121 @@
+import '../../domain/entities/player.dart';
+import '../../domain/entities/role_type.dart';
+import '../../domain/entities/round_phase.dart';
+import '../../domain/entities/vote_result.dart';
+import '../../domain/entities/word_pair.dart';
+
+class GameState {
+  final RoundPhase phase;
+  final List<Player> players;
+  final WordPair? activeWordPair;
+  final Set<String> usedPairIds;
+  final bool includeMrWhite;
+  final String selectedCategory;
+  final int undercoverCount;
+  final int mrWhiteCount;
+  final int roundNumber;
+  final int revealIndex;
+  final bool isCurrentRoleRevealed;
+  final Map<String, String> votes;
+  final VoteResult? lastVoteResult;
+  final Player? lastEliminatedPlayer;
+  final String? pendingMrWhitePlayerId;
+  final RoleType? winner;
+  final bool isLoading;
+  final String? errorMessage;
+  final bool useTimer;
+  final List<String> availableCategories;
+
+  const GameState({
+    this.phase = RoundPhase.lobby,
+    this.players = const [],
+    this.activeWordPair,
+    this.usedPairIds = const {},
+    this.includeMrWhite = true,
+    this.selectedCategory = 'Makanan & Minuman',
+    this.undercoverCount = 1,
+    this.mrWhiteCount = 1,
+    this.roundNumber = 1,
+    this.revealIndex = 0,
+    this.isCurrentRoleRevealed = false,
+    this.votes = const {},
+    this.lastVoteResult,
+    this.lastEliminatedPlayer,
+    this.pendingMrWhitePlayerId,
+    this.winner,
+    this.isLoading = false,
+    this.errorMessage,
+    this.useTimer = true,
+    this.availableCategories = const [],
+  });
+
+  List<Player> get alivePlayers => players.where((p) => p.isAlive).toList();
+
+  Player? get currentRevealPlayer {
+    if (revealIndex < 0 || revealIndex >= players.length) {
+      return null;
+    }
+    return players[revealIndex];
+  }
+
+  GameState copyWith({
+    RoundPhase? phase,
+    List<Player>? players,
+    WordPair? activeWordPair,
+    bool clearActiveWordPair = false,
+    Set<String>? usedPairIds,
+    bool? includeMrWhite,
+    String? selectedCategory,
+    int? undercoverCount,
+    int? mrWhiteCount,
+    int? roundNumber,
+    int? revealIndex,
+    bool? isCurrentRoleRevealed,
+    Map<String, String>? votes,
+    VoteResult? lastVoteResult,
+    bool clearLastVoteResult = false,
+    Player? lastEliminatedPlayer,
+    bool clearLastEliminatedPlayer = false,
+    String? pendingMrWhitePlayerId,
+    bool clearPendingMrWhite = false,
+    RoleType? winner,
+    bool clearWinner = false,
+    bool? isLoading,
+    String? errorMessage,
+    bool clearError = false,
+    bool? useTimer,
+    List<String>? availableCategories,
+  }) {
+    return GameState(
+      phase: phase ?? this.phase,
+      players: players ?? this.players,
+      activeWordPair: clearActiveWordPair
+          ? null
+          : (activeWordPair ?? this.activeWordPair),
+      usedPairIds: usedPairIds ?? this.usedPairIds,
+      includeMrWhite: includeMrWhite ?? this.includeMrWhite,
+      selectedCategory: selectedCategory ?? this.selectedCategory,
+      undercoverCount: undercoverCount ?? this.undercoverCount,
+      mrWhiteCount: mrWhiteCount ?? this.mrWhiteCount,
+      roundNumber: roundNumber ?? this.roundNumber,
+      revealIndex: revealIndex ?? this.revealIndex,
+      isCurrentRoleRevealed:
+          isCurrentRoleRevealed ?? this.isCurrentRoleRevealed,
+      votes: votes ?? this.votes,
+      lastVoteResult: clearLastVoteResult
+          ? null
+          : (lastVoteResult ?? this.lastVoteResult),
+      lastEliminatedPlayer: clearLastEliminatedPlayer
+          ? null
+          : (lastEliminatedPlayer ?? this.lastEliminatedPlayer),
+      pendingMrWhitePlayerId: clearPendingMrWhite
+          ? null
+          : (pendingMrWhitePlayerId ?? this.pendingMrWhitePlayerId),
+      winner: clearWinner ? null : (winner ?? this.winner),
+      isLoading: isLoading ?? this.isLoading,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      useTimer: useTimer ?? this.useTimer,
+      availableCategories: availableCategories ?? this.availableCategories,
+    );
+  }
+}
