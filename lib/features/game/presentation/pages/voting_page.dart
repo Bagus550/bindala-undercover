@@ -30,6 +30,10 @@ class _VotingPageState extends State<VotingPage> {
       builder: (context, state) {
         final cubit = context.read<GameCubit>();
         final alivePlayers = state.alivePlayers;
+        final isOnline = state.isOnline;
+        final localSubmitted = state.hasLocalPlayerSubmittedVote;
+        final localAlive =
+            !isOnline || (state.localPlayer?.isAlive ?? true);
 
         Player? selectedPlayer;
         for (final player in alivePlayers) {
@@ -38,6 +42,12 @@ class _VotingPageState extends State<VotingPage> {
             break;
           }
         }
+
+        final canSubmitVote =
+            selectedPlayer != null &&
+            !state.isLoading &&
+            !localSubmitted &&
+            localAlive;
 
         return Scaffold(
           body: SafeArea(
@@ -49,7 +59,9 @@ class _VotingPageState extends State<VotingPage> {
                   eyebrowColor: AppColors.error,
                   title: 'Voting Eliminasi',
                   trailing: Text(
-                    '${alivePlayers.length} Aktif',
+                    isOnline
+                        ? '${state.submittedVoterIds.length}/${alivePlayers.length} Vote'
+                        : '${alivePlayers.length} Aktif',
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: AppColors.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -61,7 +73,13 @@ class _VotingPageState extends State<VotingPage> {
                     padding: const EdgeInsets.all(AppSpacing.gutterLg),
                     children: [
                       Text(
-                        'Berdasarkan hasil diskusi kelompok, pilih satu pemain dengan suara terbanyak untuk dieliminasi.',
+                        isOnline
+                            ? (localSubmitted
+                                  ? 'Suaramu sudah terkirim. Menunggu pemain lain selesai voting...'
+                                  : (!localAlive
+                                        ? 'Kamu sudah tereliminasi. Menunggu hasil voting...'
+                                        : 'Pilih satu pemain secara rahasia untuk dieliminasi.'))
+                            : 'Berdasarkan hasil diskusi kelompok, pilih satu pemain dengan suara terbanyak untuk dieliminasi.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: AppColors.onSurfaceVariant,
                         ),
@@ -86,7 +104,10 @@ class _VotingPageState extends State<VotingPage> {
                             ),
                             child: InkWell(
                               borderRadius: AppRadii.mdRadius,
-                              onTap: state.isLoading
+                              onTap:
+                                  (state.isLoading ||
+                                      localSubmitted ||
+                                      !localAlive)
                                   ? null
                                   : () {
                                       SfxService.instance.play(
@@ -166,7 +187,7 @@ class _VotingPageState extends State<VotingPage> {
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton(
-                    onPressed: (selectedPlayer == null || state.isLoading)
+                    onPressed: !canSubmitVote
                         ? null
                         : () => cubit.eliminatePlayerDirectly(
                             selectedPlayer!.id,
@@ -176,20 +197,28 @@ class _VotingPageState extends State<VotingPage> {
                       foregroundColor: AppColors.onError,
                     ),
                     child: Text(
-                      selectedPlayer == null
+                      localSubmitted
+                          ? 'Menunggu Pemain Lain...'
+                          : !localAlive
+                          ? 'Kamu Sudah Tereliminasi'
+                          : selectedPlayer == null
                           ? 'Pilih Pemain untuk Dieliminasi'
-                          : 'Eliminasi ${selectedPlayer.name}',
+                          : (isOnline
+                                ? 'Kirim Vote: ${selectedPlayer.name}'
+                                : 'Eliminasi ${selectedPlayer.name}'),
                     ),
                   ),
-                  secondaryButton: OutlinedButton(
-                    onPressed: state.isLoading
-                        ? null
-                        : () {
-                            SfxService.instance.play(SfxCue.subtleTick);
-                            cubit.skipVotingTie();
-                          },
-                    child: const Text('Voting Seri (Lanjut Ronde)'),
-                  ),
+                  secondaryButton: isOnline
+                      ? null
+                      : OutlinedButton(
+                          onPressed: state.isLoading
+                              ? null
+                              : () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.skipVotingTie();
+                                },
+                          child: const Text('Voting Seri (Lanjut Ronde)'),
+                        ),
                 ),
               ],
             ),

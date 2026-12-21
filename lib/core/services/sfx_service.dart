@@ -79,6 +79,8 @@ class SfxService {
   }
 
   Future<void> dispose() async {
-    await _player.dispose();
+    try {
+      await _player.dispose();
+    } catch (_) {}
   }
 }

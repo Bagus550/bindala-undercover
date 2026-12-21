@@ -248,14 +248,18 @@ class _RoundReportPageState extends State<RoundReportPage>
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton.icon(
-                    onPressed: state.isLoading
+                    onPressed: (state.isLoading || (state.isOnline && !state.isHost))
                         ? null
                         : () {
                             SfxService.instance.play(SfxCue.subtleTick);
                             cubit.rematchSamePlayers();
                           },
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Main Ronde Baru'),
+                    label: Text(
+                      (state.isOnline && !state.isHost)
+                          ? 'Menunggu Host Memulai...'
+                          : 'Main Ronde Baru',
+                    ),
                   ),
                   secondaryButton: OutlinedButton(
                     onPressed: state.isLoading
@@ -264,7 +268,9 @@ class _RoundReportPageState extends State<RoundReportPage>
                             SfxService.instance.play(SfxCue.subtleTick);
                             cubit.returnToLobby();
                           },
-                    child: const Text('Ubah Pemain di Lobby'),
+                    child: Text(
+                      state.isOnline ? 'Keluar dari Room' : 'Ubah Pemain di Lobby',
+                    ),
                   ),
                 ),
               ],

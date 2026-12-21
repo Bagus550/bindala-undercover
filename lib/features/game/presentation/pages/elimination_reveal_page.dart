@@ -168,8 +168,10 @@ class _EliminationRevealPageState extends State<EliminationRevealPage>
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton(
-                    onPressed: _finishReveal,
-                    child: const Text('Lanjutkan'),
+                    onPressed: state.isOnline ? null : _finishReveal,
+                    child: Text(
+                      state.isOnline ? 'Melanjutkan otomatis...' : 'Lanjutkan',
+                    ),
                   ),
                 ),
               ],

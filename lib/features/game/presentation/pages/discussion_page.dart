@@ -133,7 +133,13 @@ class _DiscussionPageState extends State<DiscussionPage>
 
     final elapsedMs = _currentElapsedMs();
     final nextElapsed = (elapsedMs ~/ 1000).clamp(0, 86400);
-    final remainingMs = (_defaultSeconds * 1000) - elapsedMs;
+    final int remainingMs;
+    if (state.isOnline && state.phaseEndsAtEpochMs != null) {
+      remainingMs =
+          state.phaseEndsAtEpochMs! - DateTime.now().millisecondsSinceEpoch;
+    } else {
+      remainingMs = (_defaultSeconds * 1000) - elapsedMs;
+    }
     final nextRemaining = remainingMs <= 0
         ? 0
         : (remainingMs / 1000).ceil().clamp(0, _defaultSeconds);
@@ -148,7 +154,9 @@ class _DiscussionPageState extends State<DiscussionPage>
         _remainingSeconds = 0;
         _isRunning = false;
       });
-      _forceEnterVoting();
+      if (!state.isOnline || state.isHost) {
+        _forceEnterVoting();
+      }
       return;
     }
 
@@ -294,7 +302,7 @@ class _DiscussionPageState extends State<DiscussionPage>
                       ),
                       if (state.useTimer)
                         OutlinedButton.icon(
-                          onPressed: _toggleTimer,
+                          onPressed: state.isOnline ? null : _toggleTimer,
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(0, 40),
                             padding: const EdgeInsets.symmetric(
@@ -579,7 +587,7 @@ class _DiscussionPageState extends State<DiscussionPage>
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton.icon(
-                    onPressed: canVote
+                    onPressed: (canVote && (!state.isOnline || state.isHost))
                         ? () {
                             _stopClock(notify: false);
                             SfxService.instance.play(SfxCue.subtleTick);
@@ -592,9 +600,11 @@ class _DiscussionPageState extends State<DiscussionPage>
                           : Icons.lock_clock_outlined,
                     ),
                     label: Text(
-                      canVote
-                          ? 'Lanjut ke Voting'
-                          : 'Voting Tersedia (${secondsUntilVote}d)',
+                      !canVote
+                          ? 'Voting Tersedia (${secondsUntilVote}d)'
+                          : (state.isOnline && !state.isHost)
+                          ? 'Menunggu Host Mulai Voting...'
+                          : 'Lanjut ke Voting',
                     ),
                   ),
                 ),

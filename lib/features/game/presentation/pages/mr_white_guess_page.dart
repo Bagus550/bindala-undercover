@@ -37,6 +37,10 @@ class _MrWhiteGuessPageState extends State<MrWhiteGuessPage> {
         final cubit = context.read<GameCubit>();
         final eliminatedPlayer = state.lastEliminatedPlayer;
         final playerName = eliminatedPlayer?.name ?? 'Mr. White';
+        final canGuess =
+            !state.isOnline ||
+            (state.localPlayerId != null &&
+                state.localPlayerId == state.pendingMrWhitePlayerId);
 
         return Scaffold(
           body: SafeArea(
@@ -131,11 +135,14 @@ class _MrWhiteGuessPageState extends State<MrWhiteGuessPage> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Jika tebakanmu benar, kamu langsung memenangkan permainan. Paket kata ronde ini adalah ${state.selectedCategory}.',
+                                canGuess
+                                    ? 'Jika tebakanmu benar, kamu langsung memenangkan permainan. Paket kata ronde ini adalah ${state.selectedCategory}.'
+                                    : 'Menunggu $playerName menebak kata rahasia Civilian...',
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: AppColors.onSurfaceVariant,
                                 ),
                               ),
+                              if (canGuess) ...[
                               const SizedBox(height: AppSpacing.gutterLg),
                               Text(
                                 'Jawabanmu',
@@ -175,6 +182,7 @@ class _MrWhiteGuessPageState extends State<MrWhiteGuessPage> {
                                       )
                                     : const Text('Kunci Tebakan'),
                               ),
+                              ],
                             ],
                           ),
                         ),
@@ -184,10 +192,14 @@ class _MrWhiteGuessPageState extends State<MrWhiteGuessPage> {
                 ),
                 StickyActionBar(
                   primaryButton: OutlinedButton(
-                    onPressed: state.isLoading
+                    onPressed: (state.isLoading || !canGuess)
                         ? null
                         : () => cubit.submitMrWhiteGuess(''),
-                    child: const Text('Lihat Laporan Ronde'),
+                    child: Text(
+                      canGuess
+                          ? 'Lewati Tebakan'
+                          : 'Menunggu Tebakan Mr. White...',
+                    ),
                   ),
                 ),
               ],

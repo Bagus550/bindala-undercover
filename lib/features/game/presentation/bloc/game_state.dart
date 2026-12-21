@@ -1,3 +1,5 @@
+import 'package:bindala_undercover/features/game/domain/entities/player_session_models.dart';
+
 import '../../domain/entities/player.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
@@ -26,6 +28,13 @@ class GameState {
   final String? errorMessage;
   final bool useTimer;
   final List<String> availableCategories;
+  final String? roomCode;
+  final String? localPlayerId;
+  final String? hostId;
+  final Set<String> submittedVoterIds;
+  final ConnectionStatus connectionStatus;
+  final int? phaseEndsAtEpochMs;
+  final Map<String, bool> playerConnectedById;
 
   const GameState({
     this.phase = RoundPhase.lobby,
@@ -49,7 +58,33 @@ class GameState {
     this.errorMessage,
     this.useTimer = true,
     this.availableCategories = const [],
+    this.roomCode,
+    this.localPlayerId,
+    this.hostId,
+    this.submittedVoterIds = const {},
+    this.connectionStatus = ConnectionStatus.disconnected,
+    this.phaseEndsAtEpochMs,
+    this.playerConnectedById = const {},
   });
+
+  bool get isOnline => roomCode != null && roomCode!.isNotEmpty;
+
+  bool get isHost =>
+      !isOnline || (localPlayerId != null && localPlayerId == hostId);
+
+  bool get hasLocalPlayerSubmittedVote =>
+      localPlayerId != null && submittedVoterIds.contains(localPlayerId);
+
+  bool isPlayerConnected(String playerId) =>
+      playerConnectedById[playerId] ?? true;
+
+  Player? get localPlayer {
+    if (localPlayerId == null) return null;
+    for (final p in players) {
+      if (p.id == localPlayerId) return p;
+    }
+    return null;
+  }
 
   List<Player> get alivePlayers => players.where((p) => p.isAlive).toList();
 
@@ -88,6 +123,17 @@ class GameState {
     bool clearError = false,
     bool? useTimer,
     List<String>? availableCategories,
+    String? roomCode,
+    bool clearRoomCode = false,
+    String? localPlayerId,
+    bool clearLocalPlayerId = false,
+    String? hostId,
+    bool clearHostId = false,
+    Set<String>? submittedVoterIds,
+    ConnectionStatus? connectionStatus,
+    int? phaseEndsAtEpochMs,
+    bool clearPhaseEndsAtEpochMs = false,
+    Map<String, bool>? playerConnectedById,
   }) {
     return GameState(
       phase: phase ?? this.phase,
@@ -120,6 +166,17 @@ class GameState {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       useTimer: useTimer ?? this.useTimer,
       availableCategories: availableCategories ?? this.availableCategories,
+      roomCode: clearRoomCode ? null : (roomCode ?? this.roomCode),
+      localPlayerId: clearLocalPlayerId
+          ? null
+          : (localPlayerId ?? this.localPlayerId),
+      hostId: clearHostId ? null : (hostId ?? this.hostId),
+      submittedVoterIds: submittedVoterIds ?? this.submittedVoterIds,
+      connectionStatus: connectionStatus ?? this.connectionStatus,
+      phaseEndsAtEpochMs: clearPhaseEndsAtEpochMs
+          ? null
+          : (phaseEndsAtEpochMs ?? this.phaseEndsAtEpochMs),
+      playerConnectedById: playerConnectedById ?? this.playerConnectedById,
     );
   }
 }

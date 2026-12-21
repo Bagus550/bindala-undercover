@@ -31,7 +31,9 @@ class RevealPage extends StatelessWidget {
           );
         }
 
-        final isLastPlayer = state.revealIndex >= total - 1;
+        final isOnline = state.isOnline;
+        final waitingForOthers = isOnline && cubit.hasLocalRevealAckSent;
+        final isLastPlayer = !isOnline && state.revealIndex >= total - 1;
 
         final accentColor = switch (player.role) {
           RoleType.civilian => AppColors.primary,
@@ -58,7 +60,9 @@ class RevealPage extends StatelessWidget {
                 GamePageHeader(
                   onBack: cubit.returnToLobby,
                   eyebrow: 'Pembagian Kata',
-                  title: 'Pemain ${state.revealIndex + 1} dari $total',
+                  title: isOnline
+                      ? 'Kartu Rahasia Kamu'
+                      : 'Pemain ${state.revealIndex + 1} dari $total',
                   trailing: const SizedBox(width: 44),
                 ),
                 Expanded(
@@ -217,11 +221,15 @@ class RevealPage extends StatelessWidget {
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton(
-                    onPressed: state.isCurrentRoleRevealed
+                    onPressed: (state.isCurrentRoleRevealed && !waitingForOthers)
                         ? cubit.nextRevealPlayer
                         : null,
                     child: Text(
-                      isLastPlayer
+                      waitingForOthers
+                          ? 'Menunggu Pemain Lain...'
+                          : isOnline
+                          ? 'Sudah Ingat & Siap Diskusi'
+                          : isLastPlayer
                           ? 'Selesai & Mulai Diskusi'
                           : 'Sudah Ingat, Tutup & Lanjut',
                     ),

@@ -8,6 +8,7 @@ import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
+import '../widgets/online_room_sheet.dart';
 import '../widgets/sticky_action_bar.dart';
 import 'how_to_play_page.dart';
 
@@ -47,6 +48,13 @@ class _LobbyPageState extends State<LobbyPage> {
             ? state.availableCategories
             : [state.selectedCategory];
 
+        final canStartOnline =
+            state.isHost &&
+            state.players.where((p) => state.isPlayerConnected(p.id)).length ==
+                state.playerCount &&
+            state.playerCount >= 3 &&
+            !state.isLoading;
+
         return Scaffold(
           body: SafeArea(
             child: Column(
@@ -66,6 +74,19 @@ class _LobbyPageState extends State<LobbyPage> {
                         },
                       ),
                       const SizedBox(height: AppSpacing.gutterXl),
+                      if (state.isOnline)
+                        OnlineLobbyWaitingCard(
+                          state: state,
+                          onStartGame: () {
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.startOnlineGame();
+                          },
+                          onLeaveRoom: () {
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.leaveOnlineRoom();
+                          },
+                        )
+                      else ...[
                       _TableSetupCard(
                         totalPlayers: totalPlayers,
                         civilianCount: civilianCount,
@@ -221,20 +242,63 @@ class _LobbyPageState extends State<LobbyPage> {
                           );
                         },
                       ),
+                      ],
                     ],
                   ),
                 ),
                 StickyActionBar(
-                  primaryButton: FilledButton.icon(
-                    onPressed: canProceed
-                        ? () {
-                            SfxService.instance.play(SfxCue.subtleTick);
-                            cubit.goToPlayerSetup();
-                          }
-                        : null,
-                    icon: const Icon(Icons.group_add_outlined),
-                    label: Text('Lanjut Isi $totalPlayers Pemain'),
-                  ),
+                  primaryButton: state.isOnline
+                      ? FilledButton.icon(
+                          onPressed: canStartOnline
+                              ? () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.startOnlineGame();
+                                }
+                              : null,
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(
+                            state.isHost
+                                ? 'Mulai Permainan Online'
+                                : 'Menunggu Host Memulai...',
+                          ),
+                        )
+                      : FilledButton.icon(
+                          onPressed: canProceed
+                              ? () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.goToPlayerSetup();
+                                }
+                              : null,
+                          icon: const Icon(Icons.group_add_outlined),
+                          label: Text('Lanjut Isi $totalPlayers Pemain'),
+                        ),
+                  secondaryButton: state.isOnline
+                      ? null
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  showOnlineRoomSheet(context, isJoin: false);
+                                },
+                                icon: const Icon(Icons.wifi, size: 18),
+                                label: const Text('Buat Room Online'),
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.gutterSm),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  showOnlineRoomSheet(context, isJoin: true);
+                                },
+                                icon: const Icon(Icons.login, size: 18),
+                                label: const Text('Gabung Room'),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ],
             ),
