@@ -4,6 +4,7 @@ import 'package:bindala_undercover/features/game/domain/repositories/word_reposi
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/usecase/usecase.dart';
+import '../../data/datasources/game_settings_storage.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
@@ -24,6 +25,7 @@ class GameCubit extends Cubit<GameState> {
   final String assetPath;
   final Random? random;
   final WordRepository wordRepository;
+  final GameSettingsStorage settingsStorage;
 
   GameCubit({
     required this.startGameUseCase,
@@ -31,12 +33,49 @@ class GameCubit extends Cubit<GameState> {
     this.submitVotesUseCase = const SubmitVotesUseCase(),
     this.eliminatePlayerUseCase = const EliminatePlayerUseCase(),
     this.resolveMrWhiteGuessUseCase = const ResolveMrWhiteGuessUseCase(),
+    GameSettingsStorage? settingsStorage,
     GameModeRule? rule,
     this.assetPath = 'assets/words/classic_id.json',
     this.random,
-  }) : rule = rule ?? ClassicModeRule(),
+  }) : settingsStorage = settingsStorage ?? GameSettingsStorage(),
+       rule = rule ?? ClassicModeRule(),
        super(const GameState()) {
-    loadCategories();
+    _initializeSettingsAndCategories();
+  }
+
+  Future<void> _initializeSettingsAndCategories() async {
+    final saved = await settingsStorage.load();
+    final savedCategory = saved?.selectedCategory;
+
+    if (saved != null) {
+      emit(
+        state.copyWith(
+          playerCount: saved.playerCount,
+          undercoverCount: saved.undercoverCount,
+          mrWhiteCount: saved.mrWhiteCount,
+          includeMrWhite: saved.mrWhiteCount > 0,
+          useTimer: saved.useTimer,
+          selectedCategory:
+              (savedCategory != null && savedCategory.trim().isNotEmpty)
+              ? savedCategory
+              : state.selectedCategory,
+        ),
+      );
+    }
+
+    await loadCategories();
+  }
+
+  Future<void> _persistSettings() {
+    return settingsStorage.save(
+      SavedGameSettings(
+        playerCount: state.playerCount,
+        undercoverCount: state.undercoverCount,
+        mrWhiteCount: state.mrWhiteCount,
+        useTimer: state.useTimer,
+        selectedCategory: state.selectedCategory,
+      ),
+    );
   }
 
   Future<void> loadCategories() async {
@@ -57,6 +96,7 @@ class GameCubit extends Cubit<GameState> {
 
   void setUseTimer(bool value) {
     emit(state.copyWith(useTimer: value, clearError: true));
+    _persistSettings();
   }
 
   void toggleIncludeMrWhite(bool value) {
@@ -69,14 +109,43 @@ class GameCubit extends Cubit<GameState> {
         clearError: true,
       ),
     );
+    _persistSettings();
   }
 
   void selectCategory(String category) {
     emit(state.copyWith(selectedCategory: category, clearError: true));
+    _persistSettings();
+  }
+
+  void setPlayerCount(int count) {
+    final safePlayerCount = count.clamp(3, 12);
+    final maxInfiltrators = safePlayerCount - 1;
+    var nextUndercover = state.undercoverCount.clamp(1, maxInfiltrators);
+    var nextMrWhite = state.mrWhiteCount;
+
+    if (nextUndercover + nextMrWhite > maxInfiltrators) {
+      nextMrWhite = (maxInfiltrators - nextUndercover).clamp(0, 3);
+    }
+
+    emit(
+      state.copyWith(
+        playerCount: safePlayerCount,
+        undercoverCount: nextUndercover,
+        mrWhiteCount: nextMrWhite,
+        includeMrWhite: nextMrWhite > 0,
+        clearError: true,
+      ),
+    );
+    _persistSettings();
+  }
+
+  void goToPlayerSetup() {
+    emit(state.copyWith(phase: RoundPhase.playerSetup, clearError: true));
   }
 
   void setUndercoverCount(int count) {
     emit(state.copyWith(undercoverCount: count.clamp(1, 5), clearError: true));
+    _persistSettings();
   }
 
   void setMrWhiteCount(int count) {
@@ -88,14 +157,19 @@ class GameCubit extends Cubit<GameState> {
         clearError: true,
       ),
     );
+    _persistSettings();
   }
 
-  Future<void> startGame(List<String> playerNames) async {
+  Future<void> startGame(
+    List<String> playerNames, {
+    List<PlayerProfileInput>? playerProfiles,
+  }) async {
     emit(state.copyWith(isLoading: true, clearError: true));
 
     final result = await startGameUseCase(
       StartGameParams(
         playerNames: playerNames,
+        playerProfiles: playerProfiles,
         includeMrWhite: state.includeMrWhite,
         undercoverCount: state.undercoverCount,
         mrWhiteCount: state.mrWhiteCount,
@@ -342,12 +416,23 @@ class GameCubit extends Cubit<GameState> {
   }
 
   Future<void> rematchSamePlayers() async {
-    final names = state.players.map((p) => p.name).toList();
-    if (names.length < 3) {
+    final profiles = state.players
+        .map(
+          (p) => PlayerProfileInput(
+            name: p.name,
+            avatarEmoji: p.avatarEmoji,
+            avatarColorValue: p.avatarColorValue,
+          ),
+        )
+        .toList();
+    if (profiles.length < 3) {
       returnToLobby();
       return;
     }
-    await startGame(names);
+    await startGame(
+      profiles.map((p) => p.name).toList(),
+      playerProfiles: profiles,
+    );
   }
 
   void returnToLobby() {
@@ -359,6 +444,7 @@ class GameCubit extends Cubit<GameState> {
         availableCategories: state.availableCategories,
         undercoverCount: state.undercoverCount,
         mrWhiteCount: state.mrWhiteCount,
+        playerCount: state.playerCount,
         usedPairIds: state.usedPairIds,
         useTimer: state.useTimer,
       ),

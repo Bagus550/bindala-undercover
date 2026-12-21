@@ -13,6 +13,7 @@ class GameState {
   final String selectedCategory;
   final int undercoverCount;
   final int mrWhiteCount;
+  final int playerCount;
   final int roundNumber;
   final int revealIndex;
   final bool isCurrentRoleRevealed;
@@ -35,6 +36,7 @@ class GameState {
     this.selectedCategory = 'Makanan & Minuman',
     this.undercoverCount = 1,
     this.mrWhiteCount = 1,
+    this.playerCount = 4,
     this.roundNumber = 1,
     this.revealIndex = 0,
     this.isCurrentRoleRevealed = false,
@@ -68,6 +70,7 @@ class GameState {
     String? selectedCategory,
     int? undercoverCount,
     int? mrWhiteCount,
+    int? playerCount,
     int? roundNumber,
     int? revealIndex,
     bool? isCurrentRoleRevealed,
@@ -97,6 +100,7 @@ class GameState {
       selectedCategory: selectedCategory ?? this.selectedCategory,
       undercoverCount: undercoverCount ?? this.undercoverCount,
       mrWhiteCount: mrWhiteCount ?? this.mrWhiteCount,
+      playerCount: playerCount ?? this.playerCount,
       roundNumber: roundNumber ?? this.roundNumber,
       revealIndex: revealIndex ?? this.revealIndex,
       isCurrentRoleRevealed:

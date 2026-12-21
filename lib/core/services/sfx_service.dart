@@ -8,6 +8,8 @@ enum SfxCue {
   shareSecretWord('audio/sfx/sus.mp3'),
   undercoverEliminated('audio/sfx/get-out.mp3'),
   mrWhiteEliminated('audio/sfx/vine-boom.mp3'),
+  childrenYay('audio/sfx/children-yay.mp3'),
+  fah('audio/sfx/fah.mp3'),
   subtleTick('audio/sfx/subtle-tick.mp3');
 
   final String assetPath;

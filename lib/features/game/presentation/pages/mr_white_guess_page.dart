@@ -82,7 +82,11 @@ class _MrWhiteGuessPageState extends State<MrWhiteGuessPage> {
                             children: [
                               PlayerAvatar(
                                 name: playerName,
-                                backgroundColor: AppColors.tertiary,
+                                emoji: eliminatedPlayer?.avatarEmoji,
+                                backgroundColor:
+                                    eliminatedPlayer?.avatarColorValue != null
+                                    ? Color(eliminatedPlayer!.avatarColorValue!)
+                                    : AppColors.tertiary,
                                 foregroundColor: AppColors.onTertiary,
                               ),
                               const SizedBox(width: AppSpacing.gutterMd),

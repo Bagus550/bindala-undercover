@@ -6,6 +6,8 @@ class Player {
   final RoleType role;
   final String? secretWord;
   final bool isAlive;
+  final String? avatarEmoji;
+  final int? avatarColorValue;
 
   const Player({
     required this.id,
@@ -13,6 +15,8 @@ class Player {
     required this.role,
     required this.secretWord,
     this.isAlive = true,
+    this.avatarEmoji,
+    this.avatarColorValue,
   });
 
   Player copyWith({
@@ -21,6 +25,8 @@ class Player {
     RoleType? role,
     String? secretWord,
     bool? isAlive,
+    String? avatarEmoji,
+    int? avatarColorValue,
   }) {
     return Player(
       id: id ?? this.id,
@@ -28,6 +34,8 @@ class Player {
       role: role ?? this.role,
       secretWord: secretWord ?? this.secretWord,
       isAlive: isAlive ?? this.isAlive,
+      avatarEmoji: avatarEmoji ?? this.avatarEmoji,
+      avatarColorValue: avatarColorValue ?? this.avatarColorValue,
     );
   }
 
@@ -40,8 +48,18 @@ class Player {
           name == other.name &&
           role == other.role &&
           secretWord == other.secretWord &&
-          isAlive == other.isAlive;
+          isAlive == other.isAlive &&
+          avatarEmoji == other.avatarEmoji &&
+          avatarColorValue == other.avatarColorValue;
 
   @override
-  int get hashCode => Object.hash(id, name, role, secretWord, isAlive);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    role,
+    secretWord,
+    isAlive,
+    avatarEmoji,
+    avatarColorValue,
+  );
 }
