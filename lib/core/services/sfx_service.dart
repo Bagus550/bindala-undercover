@@ -4,7 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum SfxCue {
   cardFlip('audio/sfx/card-flip.mp3'),
   countdown('audio/sfx/countdown.mp3'),
-  wrongElimination('audio/sfx/salah-eliminasi.mp3'),
+  wrongElimination('audio/sfx/laughing.mp3'),
+  shareSecretWord('audio/sfx/sus.mp3'),
+  undercoverEliminated('audio/sfx/get-out.mp3'),
+  mrWhiteEliminated('audio/sfx/vine-boom.mp3'),
   subtleTick('audio/sfx/subtle-tick.mp3');
 
   final String assetPath;

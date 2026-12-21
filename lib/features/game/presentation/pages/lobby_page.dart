@@ -469,7 +469,12 @@ class _LobbyPageState extends State<LobbyPage> {
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton.icon(
-                    onPressed: canStart ? () => _startGame(cubit) : null,
+                    onPressed: canStart
+                        ? () {
+                            SfxService.instance.play(SfxCue.shareSecretWord);
+                            _startGame(cubit);
+                          }
+                        : null,
                     icon: state.isLoading
                         ? const SizedBox(
                             width: 18,

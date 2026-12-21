@@ -25,7 +25,7 @@ class AppUpdateInfo {
 
 class AppUpdateConfig {
   static const owner = 'Bagus550';
-  static const repo = 'bindala_undercover';
+  static const repo = 'bindala-undercover';
 
   static const AppUpdateService service = AppUpdateService(
     owner: owner,
@@ -67,6 +67,7 @@ class AppUpdateService {
           headers: {
             'Accept': 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'bindala-undercover-app',
           },
         )
         .timeout(const Duration(seconds: 10));

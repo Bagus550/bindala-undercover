@@ -1,4 +1,5 @@
 import 'package:bindala_undercover/core/services/app_update_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -50,23 +51,25 @@ Future<void> checkAppUpdateDialog(
           FilledButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final target = info.apkDownloadUrl ?? info.releaseUrl;
-              if (target.isEmpty) return;
-              await launchUrl(
-                Uri.parse(target),
-                mode: LaunchMode.externalApplication,
-              );
+              final target = (info.apkDownloadUrl?.isNotEmpty == true)
+                  ? info.apkDownloadUrl!
+                  : info.releaseUrl;
+              final uri = Uri.tryParse(target);
+              if (uri == null) return;
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
             },
             child: const Text('Unduh APK'),
           ),
         ],
       ),
     );
-  } catch (_) {
-    // Jika offline atau timeout, diamkan saja kalau silent
+  } catch (e, st) {
+    if (kDebugMode) {
+      debugPrint('checkAppUpdateDialog error: $e\n$st');
+    }
     if (!silentIfUpToDate && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tidak dapat terhubung ke internet.')),
+        const SnackBar(content: Text('Gagal memeriksa pembaruan.')),
       );
     }
   }

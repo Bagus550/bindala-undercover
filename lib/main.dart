@@ -88,6 +88,20 @@ class GameFlowHost extends StatelessWidget {
               return;
             }
 
+            if (state.phase == RoundPhase.eliminationReveal &&
+                eliminated != null &&
+                eliminated.role == RoleType.undercover) {
+              sfx.play(SfxCue.undercoverEliminated);
+              return;
+            }
+
+            if (state.phase == RoundPhase.eliminationReveal &&
+                eliminated != null &&
+                eliminated.role == RoleType.mrWhite) {
+              sfx.play(SfxCue.mrWhiteEliminated);
+              return;
+            }
+
             if (state.phase == RoundPhase.reveal && state.revealIndex > 0) {
               sfx.play(SfxCue.cardFlip);
             }
