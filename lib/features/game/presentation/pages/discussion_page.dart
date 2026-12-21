@@ -1,13 +1,12 @@
 import 'dart:async';
 
 import 'package:bindala_undercover/core/services/sfx_service.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
-import '../../domain/entities/player.dart';
 import '../../domain/entities/round_phase.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
@@ -24,16 +23,34 @@ class DiscussionPage extends StatefulWidget {
 class _DiscussionPageState extends State<DiscussionPage>
     with WidgetsBindingObserver {
   static const int _defaultSeconds = 120;
+  static const int _minDiscussionSeconds = 30;
+  static const Duration _tipInterval = Duration(seconds: 10);
 
-  Timer? _timer;
-  DateTime? _endTime;
+  static const List<String> _discussionTips = [
+    'Jangan sebut kata rahasiamu terlalu gamblang — Mr. White bisa langsung menebaknya!',
+    'Perhatikan pemain yang jawabannya terlalu umum atau sekadar ikut-ikutan.',
+    'Undercover punya kata yang mirip. Cari petunjuk yang terasa sedikit janggal.',
+    'Civilian boleh memberi petunjuk agak spesifik supaya penyusup kebingungan.',
+    'Boleh menuduh dan berargumen, tapi jangan sampai salah membuang sesama Civilian!',
+    'Pemain yang terlalu cepat menyalahkan orang lain patut ikut dicurigai.',
+    'Jika kamu Mr. White, tetap tenang dan ikuti konteks jawaban pemain lain.',
+    'Amati ekspresi, nada suara, dan jeda berpikir saat seseorang bicara.',
+    'Jika ragu, bandingkan kemiripan dua jawaban yang paling bertolak belakang.',
+    'Dengarkan baik-baik siapa yang mengubah arah pembicaraan saat terdesak.',
+  ];
+
+  Timer? _clockTimer;
+  Timer? _tipTimer;
+
+  DateTime? _segmentStartedAt;
+  int _elapsedBeforeSegmentMs = 0;
+  int _elapsedSeconds = 0;
   int _remainingSeconds = _defaultSeconds;
   bool _isRunning = false;
+  bool _countdownPlayed = false;
 
   late int _trackedRound;
-  int _turnIndex = 0;
-  int _completedRounds = 0;
-  int _turnSequence = 0; // Naik terus tiap ganti giliran/putaran
+  int _tipIndex = 0;
 
   @override
   void initState() {
@@ -41,38 +58,113 @@ class _DiscussionPageState extends State<DiscussionPage>
     WidgetsBinding.instance.addObserver(this);
     final state = context.read<GameCubit>().state;
     _trackedRound = state.roundNumber;
-    if (state.useTimer && state.phase == RoundPhase.discussion) {
-      _startTimer(resetDuration: true, notify: false);
+    if (state.phase == RoundPhase.discussion) {
+      _startClock(reset: true, notify: false);
+      _startTipTimer();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _stopTimer(notify: false);
+    _stopClock(notify: false);
+    _tipTimer?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _isRunning) {
-      _syncRemainingFromClock();
+      _syncClock();
     }
   }
 
-  void _stopTimer({bool notify = true}) {
-    _timer?.cancel();
-    _timer = null;
-    _endTime = null;
+  int _currentElapsedMs() {
+    if (!_isRunning || _segmentStartedAt == null) {
+      return _elapsedBeforeSegmentMs;
+    }
+    return _elapsedBeforeSegmentMs +
+        DateTime.now().difference(_segmentStartedAt!).inMilliseconds;
+  }
+
+  void _startClock({bool reset = false, bool notify = true}) {
+    _clockTimer?.cancel();
+    if (reset) {
+      _elapsedBeforeSegmentMs = 0;
+      _elapsedSeconds = 0;
+      _remainingSeconds = _defaultSeconds;
+      _countdownPlayed = false;
+    }
+
+    _isRunning = true;
+    _segmentStartedAt = DateTime.now();
+    if (notify && mounted) {
+      setState(() {});
+    }
+
+    _clockTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => _syncClock(),
+    );
+  }
+
+  void _stopClock({bool notify = true}) {
+    if (_isRunning && _segmentStartedAt != null) {
+      _elapsedBeforeSegmentMs +=
+          DateTime.now().difference(_segmentStartedAt!).inMilliseconds;
+    }
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    _segmentStartedAt = null;
     _isRunning = false;
     if (notify && mounted) {
       setState(() {});
     }
   }
 
-  void _handleTimerTick(int remainingSeconds) {
-    if (remainingSeconds == 10) {
+  void _syncClock() {
+    if (!mounted || !_isRunning || _segmentStartedAt == null) return;
+
+    final state = context.read<GameCubit>().state;
+    if (state.phase != RoundPhase.discussion) {
+      _stopClock(notify: false);
+      return;
+    }
+
+    final elapsedMs = _currentElapsedMs();
+    final nextElapsed = (elapsedMs ~/ 1000).clamp(0, 86400);
+    final remainingMs = (_defaultSeconds * 1000) - elapsedMs;
+    final nextRemaining = remainingMs <= 0
+        ? 0
+        : (remainingMs / 1000).ceil().clamp(0, _defaultSeconds);
+
+    if (state.useTimer && nextRemaining <= 0) {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+      _segmentStartedAt = null;
+      _elapsedBeforeSegmentMs = _defaultSeconds * 1000;
+      setState(() {
+        _elapsedSeconds = nextElapsed;
+        _remainingSeconds = 0;
+        _isRunning = false;
+      });
+      _forceEnterVoting();
+      return;
+    }
+
+    if (state.useTimer &&
+        !_countdownPlayed &&
+        nextRemaining > 0 &&
+        nextRemaining <= 10) {
+      _countdownPlayed = true;
       SfxService.instance.play(SfxCue.countdown);
+    }
+
+    if (nextElapsed != _elapsedSeconds || nextRemaining != _remainingSeconds) {
+      setState(() {
+        _elapsedSeconds = nextElapsed;
+        _remainingSeconds = nextRemaining;
+      });
     }
   }
 
@@ -82,114 +174,53 @@ class _DiscussionPageState extends State<DiscussionPage>
     context.read<GameCubit>().startVoting();
   }
 
-  void _syncRemainingFromClock() {
-    if (!mounted || !_isRunning || _endTime == null) return;
-
-    final remainingMs = _endTime!.difference(DateTime.now()).inMilliseconds;
-    final nextRemaining = remainingMs <= 0
-        ? 0
-        : (remainingMs / 1000).ceil().clamp(0, _defaultSeconds);
-
-    if (nextRemaining == _remainingSeconds) return;
-
-    if (nextRemaining <= 0) {
-      _timer?.cancel();
-      _timer = null;
-      _endTime = null;
-      setState(() {
-        _remainingSeconds = 0;
-        _isRunning = false;
-      });
-      _forceEnterVoting();
-    } else {
-      setState(() => _remainingSeconds = nextRemaining);
-      _handleTimerTick(nextRemaining);
-    }
+  void _startTipTimer() {
+    _tipTimer?.cancel();
+    _tipTimer = Timer.periodic(_tipInterval, (_) {
+      if (!mounted) return;
+      _advanceTip(manual: false);
+    });
   }
 
-  void _startTimer({bool resetDuration = false, bool notify = true}) {
-    _timer?.cancel();
-    if (resetDuration) {
-      _remainingSeconds = _defaultSeconds;
+  void _advanceTip({required bool manual}) {
+    if (manual) {
+      SfxService.instance.play(SfxCue.subtleTick);
+      _startTipTimer();
     }
-    if (_remainingSeconds <= 0) {
-      _isRunning = false;
-      _endTime = null;
-      if (notify && mounted) {
-        setState(() {});
-      }
-      return;
-    }
-
-    _isRunning = true;
-    _endTime = DateTime.now().add(Duration(seconds: _remainingSeconds));
-    if (notify && mounted) {
-      setState(() {});
-    }
-
-    _timer = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => _syncRemainingFromClock(),
-    );
+    setState(() {
+      _tipIndex = (_tipIndex + 1) % _discussionTips.length;
+    });
   }
 
   void _handleStateSync(GameState state) {
     if (state.phase != RoundPhase.discussion) {
-      _stopTimer();
+      _stopClock(notify: false);
+      _tipTimer?.cancel();
       return;
     }
 
     final roundChanged = _trackedRound != state.roundNumber;
     if (roundChanged) {
       _trackedRound = state.roundNumber;
-      setState(() {
-        _turnIndex = 0;
-        _completedRounds = 0;
-        _turnSequence += 1;
-      });
-      if (state.useTimer) {
-        _startTimer(resetDuration: true);
-      } else {
-        _stopTimer(notify: false);
-        setState(() => _remainingSeconds = _defaultSeconds);
-      }
+      _tipIndex = (_tipIndex + 1) % _discussionTips.length;
+      _startClock(reset: true);
+      _startTipTimer();
       return;
     }
 
-    if (!state.useTimer) {
-      _stopTimer(notify: false);
-      SfxService.instance.stop();
-      setState(() => _remainingSeconds = _defaultSeconds);
-    } else if (!_isRunning && _timer == null) {
-      _startTimer(resetDuration: _remainingSeconds <= 0);
+    if (!state.useTimer && !_isRunning) {
+      _startClock(reset: false);
     }
   }
 
   void _toggleTimer() {
     SfxService.instance.play(SfxCue.subtleTick);
     if (_isRunning) {
-      _stopTimer();
+      _stopClock();
       return;
     }
 
-    _startTimer(resetDuration: _remainingSeconds <= 0);
-  }
-
-  void _advanceTurn(List<Player> alivePlayers) {
-    if (alivePlayers.isEmpty) return;
-
-    final nextIndex = _turnIndex + 1;
-    final wrapped = nextIndex >= alivePlayers.length;
-
-    setState(() {
-      _turnIndex = wrapped ? 0 : nextIndex;
-      _turnSequence += 1;
-      if (wrapped) {
-        _completedRounds += 1;
-      }
-    });
-
-    SfxService.instance.play(SfxCue.cardFlip);
+    _startClock(reset: _remainingSeconds <= 0);
   }
 
   String _formatTimer(int seconds) {
@@ -218,13 +249,15 @@ class _DiscussionPageState extends State<DiscussionPage>
           );
         }
 
-        final safeIndex = _turnIndex.clamp(0, alivePlayers.length - 1);
-        final activePlayer = alivePlayers[safeIndex];
-        final nextPlayer = alivePlayers[(safeIndex + 1) % alivePlayers.length];
-        final canVote = _completedRounds >= 1;
-        final turnKey = ValueKey(
-          'r${state.roundNumber}_s${_turnSequence}_${activePlayer.id}',
-        );
+        final secondsUntilVote = (_minDiscussionSeconds - _elapsedSeconds)
+            .clamp(0, _minDiscussionSeconds);
+        final canVote = secondsUntilVote == 0;
+        final isWarning = state.useTimer && _remainingSeconds <= 10;
+        final timerColor = isWarning ? AppColors.error : AppColors.primary;
+        final statusIcon = _remainingSeconds <= 0
+            ? Icons.refresh
+            : (_isRunning ? Icons.pause : Icons.play_arrow);
+        final currentTip = _discussionTips[_tipIndex];
 
         return Scaffold(
           body: SafeArea(
@@ -251,7 +284,7 @@ class _DiscussionPageState extends State<DiscussionPage>
                               ),
                             ),
                             Text(
-                              'Petunjuk & Diskusi',
+                              'Sesi Diskusi',
                               style: theme.textTheme.headlineMedium?.copyWith(
                                 fontWeight: FontWeight.w800,
                               ),
@@ -260,262 +293,309 @@ class _DiscussionPageState extends State<DiscussionPage>
                         ),
                       ),
                       if (state.useTimer)
-                        Builder(
-                          builder: (context) {
-                            final isWarning = _remainingSeconds <= 10;
-                            final timerColor = isWarning
-                                ? AppColors.error
-                                : AppColors.primary;
-                            final statusIcon = _remainingSeconds <= 0
-                                ? Icons.refresh
-                                : (_isRunning ? Icons.pause : Icons.play_arrow);
-
-                            return OutlinedButton.icon(
-                              onPressed: _toggleTimer,
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 40),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.gutterMd,
+                        OutlinedButton.icon(
+                          onPressed: _toggleTimer,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.gutterMd,
+                            ),
+                            side: BorderSide(color: timerColor),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.timer_outlined,
+                            size: 18,
+                            color: timerColor,
+                          ),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _formatTimer(_remainingSeconds),
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: timerColor,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
-                                side: BorderSide(color: timerColor),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
                               ),
-                              icon: Icon(
-                                Icons.timer_outlined,
-                                size: 18,
-                                color: timerColor,
-                              ),
-                              label: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    _formatTimer(_remainingSeconds),
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      color: timerColor,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    statusIcon,
-                                    size: 18,
-                                    color: timerColor,
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
+                              const SizedBox(width: 6),
+                              Icon(statusIcon, size: 18, color: timerColor),
+                            ],
+                          ),
                         ),
                     ],
                   ),
                 ),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.gutterLg,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
-                          switchInCurve: Curves.easeOutBack,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) {
-                            return FadeTransition(
-                              opacity: animation,
-                              child: ScaleTransition(
-                                scale: Tween<double>(
-                                  begin: 0.86,
-                                  end: 1.0,
-                                ).animate(animation),
-                                child: child,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.gutterLg,
+                          vertical: AppSpacing.gutterMd,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight:
+                                (constraints.maxHeight -
+                                        AppSpacing.gutterMd * 2)
+                                    .clamp(0, double.infinity),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                        // Daftar pemain aktif
+                        Wrap(
+                          spacing: AppSpacing.gutterSm,
+                          runSpacing: AppSpacing.gutterSm,
+                          alignment: WrapAlignment.center,
+                          children: alivePlayers.map((player) {
+                            return Container(
+                              padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceContainerLowest,
+                                borderRadius: AppRadii.fullRadius,
+                                border: Border.all(
+                                  color: AppColors.outlineVariant,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  PlayerAvatar(
+                                    name: player.name,
+                                    emoji: player.avatarEmoji,
+                                    backgroundColor:
+                                        player.avatarColorValue != null
+                                        ? Color(player.avatarColorValue!)
+                                        : AppColors.primary,
+                                    foregroundColor: AppColors.onPrimary,
+                                    size: 24,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    player.name,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
                               ),
                             );
-                          },
-                          child: Column(
-                            key: ValueKey('header_$turnKey'),
-                            children: [
-                              PlayerAvatar(
-                                name: activePlayer.name,
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: AppColors.onPrimary,
-                                size: 64,
+                          }).toList(),
+                        ),
+                        const SizedBox(height: AppSpacing.gutterXl),
+                        // Kartu fokus diskusi (statis)
+                        SizedBox(
+                          width: double.infinity,
+                          child: Card(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: AppRadii.mdRadius,
+                              side: const BorderSide(
+                                color: AppColors.primary,
+                                width: 1.5,
                               ),
-                              const SizedBox(height: AppSpacing.gutterMd),
-                              Text(
-                                activePlayer.name,
-                                style: theme.textTheme.headlineLarge?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(
+                                AppSpacing.gutterXl,
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Giliran ${safeIndex + 1} dari ${alivePlayers.length}',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: AppColors.onSurfaceVariant,
-                                ),
+                              child: Column(
+                                children: [
+                                  Container(
+                                    width: 56,
+                                    height: 56,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.forum_outlined,
+                                      size: 28,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.gutterMd),
+                                  Text(
+                                    'Beri Petunjuk & Diskusikan',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.headlineMedium
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: AppSpacing.gutterSm),
+                                  Text(
+                                    'Sebutkan 1 petunjuk lisan secara bergantian tanpa membocorkan kata rahasiamu, lalu diskusikan siapa yang paling mencurigakan.',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: AppColors.onSurfaceVariant,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                  const Divider(height: AppSpacing.gutterXl),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        _isRunning
+                                            ? (canVote
+                                                  ? Icons.check_circle_outline
+                                                  : Icons.hourglass_top_rounded)
+                                            : Icons.pause_circle_outline,
+                                        size: 18,
+                                        color: canVote
+                                            ? AppColors.primary
+                                            : AppColors.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          !_isRunning
+                                              ? 'Diskusi dijeda. Ketuk timer untuk lanjut.'
+                                              : canVote
+                                              ? 'Voting sudah terbuka! Kalian bisa lanjut kapan saja.'
+                                              : 'Voting terbuka dalam $secondsUntilVote detik lagi.',
+                                          textAlign: TextAlign.center,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                color: canVote
+                                                    ? AppColors.primary
+                                                    : AppColors
+                                                          .onSurfaceVariant,
+                                                fontWeight: canVote
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.gutterLg),
+                        // Kartu Tips Bermain (berganti otomatis & interaktif saat diketuk)
+                        Material(
+                          color: AppColors.surfaceContainerLow,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppRadii.mdRadius,
+                            side: const BorderSide(
+                              color: AppColors.outlineVariant,
+                            ),
+                          ),
+                          child: InkWell(
+                            borderRadius: AppRadii.mdRadius,
+                            onTap: () => _advanceTip(manual: true),
+                            child: Padding(
+                              padding: const EdgeInsets.all(
+                                AppSpacing.gutterLg,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.lightbulb_outline,
+                                        size: 18,
+                                        color: AppColors.tertiary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Tips Diskusi',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color: AppColors.tertiary,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        '${_tipIndex + 1}/${_discussionTips.length} · Ketuk',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: AppColors.onSurfaceVariant,
+                                              fontWeight: FontWeight.w600,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: AppSpacing.gutterSm),
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 280),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    switchOutCurve: Curves.easeInCubic,
+                                    transitionBuilder: (child, animation) {
+                                      return FadeTransition(
+                                        opacity: animation,
+                                        child: SlideTransition(
+                                          position: Tween<Offset>(
+                                            begin: const Offset(0, 0.12),
+                                            end: Offset.zero,
+                                          ).animate(animation),
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                    child: SizedBox(
+                                      key: ValueKey('tip_$_tipIndex'),
+                                      width: double.infinity,
+                                      child: Text(
+                                        currentTip,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: AppColors.onSurface,
+                                              height: 1.4,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: AppSpacing.gutterXl),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 320),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          layoutBuilder: (currentChild, previousChildren) {
-                            return Stack(
-                              alignment: Alignment.center,
-                              children: [...previousChildren, ?currentChild],
-                            );
-                          },
-                          transitionBuilder: (child, animation) {
-                            final isIncoming = child.key == turnKey;
-                            final slideTween = isIncoming
-                                ? Tween<Offset>(
-                                    begin: const Offset(0.14, 0),
-                                    end: Offset.zero,
-                                  )
-                                : Tween<Offset>(
-                                    begin: Offset.zero,
-                                    end: const Offset(-0.14, 0),
-                                  );
-                            return FadeTransition(
-                              opacity: animation,
-                              child: SlideTransition(
-                                position: slideTween.animate(animation),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: SizedBox(
-                            key: turnKey,
-                            width: double.infinity,
-                            child: Card(
-                              shape: RoundedRectangleBorder(
-                                borderRadius: AppRadii.mdRadius,
-                                side: const BorderSide(
-                                  color: AppColors.primary,
-                                  width: 1.25,
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(
-                                  AppSpacing.gutterXl,
-                                ),
-                                child: Column(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.primaryContainer,
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        'Giliran Memberi Petunjuk',
-                                        style: theme.textTheme.labelLarge
-                                            ?.copyWith(
-                                              color:
-                                                  AppColors.onPrimaryContainer,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                      ),
-                                    ),
-                                    const Divider(height: AppSpacing.gutterXl),
-                                    const Icon(
-                                      Icons.record_voice_over_outlined,
-                                      size: 34,
-                                      color: AppColors.primary,
-                                    ),
-                                    const SizedBox(height: AppSpacing.gutterMd),
-                                    Text(
-                                      'Sebutkan 1 petunjuk\nverbal secara lisan',
-                                      textAlign: TextAlign.center,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                    ),
-                                    const Divider(height: AppSpacing.gutterXl),
-                                    RichText(
-                                      textAlign: TextAlign.center,
-                                      text: TextSpan(
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              color: AppColors.onSurfaceVariant,
-                                            ),
-                                        children: [
-                                          const TextSpan(
-                                            text: 'Jangan sebut kata rahasiamu secara langsung. Setelah selesai berbicara, ketuk tombol di bawah lalu oper HP ke ',
-                                          ),
-                                          TextSpan(
-                                            text: nextPlayer.name,
-                                            style: const TextStyle(
-                                              color: AppColors.onSurface,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          const TextSpan(text: '.'),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.gutterMd),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: Text(
-                            key: ValueKey('status_$_completedRounds'),
-                            canVote
-                                ? 'Putaran selesai ($_completedRounds×). Siap voting atau lanjut putaran.'
-                                : 'Selesaikan minimal 1 putaran penuh sebelum voting.',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: canVote
-                                  ? AppColors.primary
-                                  : AppColors.onSurfaceVariant,
-                              fontWeight: canVote
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ),
                 StickyActionBar(
                   primaryButton: FilledButton.icon(
-                    onPressed: () => _advanceTurn(alivePlayers),
-                    icon: const Icon(Icons.arrow_forward),
-                    label: const Text('Lanjut ke Pemain Selanjutnya'),
-                  ),
-                  secondaryButton: OutlinedButton.icon(
                     onPressed: canVote
                         ? () {
-                            _stopTimer(notify: false);
+                            _stopClock(notify: false);
                             SfxService.instance.play(SfxCue.subtleTick);
                             cubit.startVoting();
                           }
                         : null,
-
-                    icon: const Icon(Icons.how_to_vote_outlined),
-                    label: const Text('Lanjut ke Voting'),
+                    icon: Icon(
+                      canVote
+                          ? Icons.how_to_vote_outlined
+                          : Icons.lock_clock_outlined,
+                    ),
+                    label: Text(
+                      canVote
+                          ? 'Lanjut ke Voting'
+                          : 'Voting Tersedia (${secondsUntilVote}d)',
+                    ),
                   ),
                 ),
               ],

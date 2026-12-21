@@ -105,9 +105,14 @@ class _VotingPageState extends State<VotingPage> {
                                   children: [
                                     PlayerAvatar(
                                       name: player.name,
+                                      emoji: player.avatarEmoji,
                                       backgroundColor: isSelected
                                           ? AppColors.error
-                                          : AppColors.primaryContainer,
+                                          : (player.avatarColorValue != null
+                                                ? Color(
+                                                    player.avatarColorValue!,
+                                                  )
+                                                : AppColors.primaryContainer),
                                       foregroundColor: isSelected
                                           ? AppColors.onError
                                           : AppColors.onPrimaryContainer,

@@ -120,7 +120,11 @@ class _EliminationRevealPageState extends State<EliminationRevealPage>
                                 const SizedBox(height: AppSpacing.gutterXl),
                                 PlayerAvatar(
                                   name: player.name,
-                                  backgroundColor: accentColor,
+                                  emoji: player.avatarEmoji,
+                                  backgroundColor:
+                                      player.avatarColorValue != null
+                                      ? Color(player.avatarColorValue!)
+                                      : accentColor,
                                   foregroundColor: Colors.white,
                                   size: 92,
                                 ),

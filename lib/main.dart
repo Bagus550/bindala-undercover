@@ -15,6 +15,7 @@ import 'features/game/presentation/bloc/game_state.dart';
 import 'features/game/presentation/pages/discussion_page.dart';
 import 'features/game/presentation/pages/lobby_page.dart';
 import 'features/game/presentation/pages/mr_white_guess_page.dart';
+import 'features/game/presentation/pages/player_setup_page.dart';
 import 'features/game/presentation/pages/reveal_page.dart';
 import 'features/game/presentation/pages/round_report_page.dart';
 import 'features/game/presentation/pages/voting_page.dart';
@@ -123,6 +124,7 @@ class GameFlowHost extends StatelessWidget {
               key: ValueKey(state.phase),
               child: switch (state.phase) {
                 RoundPhase.lobby => const LobbyPage(),
+                RoundPhase.playerSetup => const PlayerSetupPage(),
                 RoundPhase.reveal => const RevealPage(),
                 RoundPhase.discussion => const DiscussionPage(),
                 RoundPhase.voting => const VotingPage(),

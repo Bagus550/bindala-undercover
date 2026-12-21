@@ -69,7 +69,10 @@ class RevealPage extends StatelessWidget {
                       children: [
                         PlayerAvatar(
                           name: player.name,
-                          backgroundColor: AppColors.primaryContainer,
+                          emoji: player.avatarEmoji,
+                          backgroundColor: player.avatarColorValue != null
+                              ? Color(player.avatarColorValue!)
+                              : AppColors.primaryContainer,
                           foregroundColor: AppColors.onPrimaryContainer,
                           size: 64,
                         ),

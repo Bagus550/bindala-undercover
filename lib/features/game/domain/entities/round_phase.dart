@@ -1,5 +1,6 @@
 enum RoundPhase {
   lobby,
+  playerSetup,
   reveal,
   discussion,
   voting,
