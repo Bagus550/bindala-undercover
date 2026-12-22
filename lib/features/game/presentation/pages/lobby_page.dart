@@ -8,6 +8,7 @@ import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
+import '../widgets/online_room_sheet.dart';
 import '../widgets/sticky_action_bar.dart';
 import 'how_to_play_page.dart';
 
@@ -47,6 +48,13 @@ class _LobbyPageState extends State<LobbyPage> {
             ? state.availableCategories
             : [state.selectedCategory];
 
+        final canStartOnline =
+            state.isHost &&
+            state.players.where((p) => state.isPlayerConnected(p.id)).length ==
+                state.playerCount &&
+            state.playerCount >= 3 &&
+            !state.isLoading;
+
         return Scaffold(
           body: SafeArea(
             child: Column(
@@ -66,6 +74,19 @@ class _LobbyPageState extends State<LobbyPage> {
                         },
                       ),
                       const SizedBox(height: AppSpacing.gutterXl),
+                      if (state.isOnline)
+                        OnlineLobbyWaitingCard(
+                          state: state,
+                          onStartGame: () {
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.startOnlineGame();
+                          },
+                          onLeaveRoom: () {
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.leaveOnlineRoom();
+                          },
+                        )
+                      else ...[
                       _TableSetupCard(
                         totalPlayers: totalPlayers,
                         civilianCount: civilianCount,
@@ -176,6 +197,136 @@ class _LobbyPageState extends State<LobbyPage> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: AppSpacing.gutterMd),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.gutterLg),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: AppRadii.baseRadius,
+                                    ),
+                                    child: const Icon(
+                                      Icons.emoji_events_outlined,
+                                      color: AppColors.primary,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: AppSpacing.gutterMd),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Jumlah Ronde',
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                        Text(
+                                          'Skor diakumulasi ke leaderboard',
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                color:
+                                                    AppColors.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  _StepperControl(
+                                    value: state.totalRounds,
+                                    onDecrement: state.totalRounds > 1
+                                        ? () {
+                                            SfxService.instance.play(
+                                              SfxCue.subtleTick,
+                                            );
+                                            cubit.setTotalRounds(
+                                              state.totalRounds - 1,
+                                            );
+                                          }
+                                        : null,
+                                    onIncrement: state.totalRounds < 10
+                                        ? () {
+                                            SfxService.instance.play(
+                                              SfxCue.subtleTick,
+                                            );
+                                            cubit.setTotalRounds(
+                                              state.totalRounds + 1,
+                                            );
+                                          }
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.gutterMd),
+                              Row(
+                                children: [1, 3, 5, 7].map((preset) {
+                                  final selected = state.totalRounds == preset;
+                                  return Expanded(
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        right: preset == 7
+                                            ? 0
+                                            : AppSpacing.gutterSm,
+                                      ),
+                                      child: Material(
+                                        color: selected
+                                            ? AppColors.primary
+                                            : AppColors.surfaceContainerLow,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: AppRadii.baseRadius,
+                                          side: BorderSide(
+                                            color: selected
+                                                ? AppColors.primary
+                                                : AppColors.outlineVariant,
+                                          ),
+                                        ),
+                                        child: InkWell(
+                                          borderRadius: AppRadii.baseRadius,
+                                          onTap: () {
+                                            SfxService.instance.play(
+                                              SfxCue.subtleTick,
+                                            );
+                                            cubit.setTotalRounds(preset);
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 8,
+                                            ),
+                                            child: Text(
+                                              '$preset Ronde',
+                                              textAlign: TextAlign.center,
+                                              style: theme.textTheme.labelMedium
+                                                  ?.copyWith(
+                                                    color: selected
+                                                        ? AppColors.onPrimary
+                                                        : AppColors.onSurface,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: AppSpacing.gutterXl),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -221,20 +372,63 @@ class _LobbyPageState extends State<LobbyPage> {
                           );
                         },
                       ),
+                      ],
                     ],
                   ),
                 ),
                 StickyActionBar(
-                  primaryButton: FilledButton.icon(
-                    onPressed: canProceed
-                        ? () {
-                            SfxService.instance.play(SfxCue.subtleTick);
-                            cubit.goToPlayerSetup();
-                          }
-                        : null,
-                    icon: const Icon(Icons.group_add_outlined),
-                    label: Text('Lanjut Isi $totalPlayers Pemain'),
-                  ),
+                  primaryButton: state.isOnline
+                      ? FilledButton.icon(
+                          onPressed: canStartOnline
+                              ? () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.startOnlineGame();
+                                }
+                              : null,
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(
+                            state.isHost
+                                ? 'Mulai Permainan Online'
+                                : 'Menunggu Host Memulai...',
+                          ),
+                        )
+                      : FilledButton.icon(
+                          onPressed: canProceed
+                              ? () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.goToPlayerSetup();
+                                }
+                              : null,
+                          icon: const Icon(Icons.group_add_outlined),
+                          label: Text('Lanjut Isi $totalPlayers Pemain'),
+                        ),
+                  secondaryButton: state.isOnline
+                      ? null
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  showOnlineRoomSheet(context, isJoin: false);
+                                },
+                                icon: const Icon(Icons.wifi, size: 18),
+                                label: const Text('Buat Room Online'),
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.gutterSm),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  showOnlineRoomSheet(context, isJoin: true);
+                                },
+                                icon: const Icon(Icons.login, size: 18),
+                                label: const Text('Gabung Room'),
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ],
             ),

@@ -1,10 +1,18 @@
+import 'dart:async';
 import 'dart:math';
 
+import 'package:bindala_undercover/features/game/domain/entities/player.dart';
+import 'package:bindala_undercover/features/game/domain/entities/player_session_models.dart';
+import 'package:bindala_undercover/features/game/domain/repositories/game_session_repository.dart';
 import 'package:bindala_undercover/features/game/domain/repositories/word_repository.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../core/config/server_config.dart';
 import '../../../../core/usecase/usecase.dart';
 import '../../data/datasources/game_settings_storage.dart';
+import '../../data/datasources/online_game_session.dart';
+import '../../domain/entities/chat_message.dart';
+import '../../domain/entities/leaderboard_entry.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
@@ -26,6 +34,7 @@ class GameCubit extends Cubit<GameState> {
   final Random? random;
   final WordRepository wordRepository;
   final GameSettingsStorage settingsStorage;
+  final bool enableLocalPersistence;
 
   GameCubit({
     required this.startGameUseCase,
@@ -37,10 +46,455 @@ class GameCubit extends Cubit<GameState> {
     GameModeRule? rule,
     this.assetPath = 'assets/words/classic_id.json',
     this.random,
+    this.enableLocalPersistence = true,
   }) : settingsStorage = settingsStorage ?? GameSettingsStorage(),
        rule = rule ?? ClassicModeRule(),
        super(const GameState()) {
     _initializeSettingsAndCategories();
+  }
+
+  String? _privateRoomCode;
+  String? _privatePlayerId;
+  RoleType? _privateRole;
+  String? _privateSecretWord;
+
+  GameSessionTransport? _onlineTransport;
+  bool _ownsOnlineTransport = false;
+  bool _localRevealAckSent = false;
+  bool _hasRecordedOnlineGameOver = false;
+
+  StreamSubscription<RoomSnapshotDto>? _snapshotSub;
+  StreamSubscription<PrivatePlayerSecret>? _privateRoleSub;
+  StreamSubscription<ConnectionStatus>? _connSub;
+  StreamSubscription<String>? _errorSub;
+  StreamSubscription<ChatMessage>? _chatSub;
+
+  void bindOnlineSession(
+    GameSessionTransport transport, {
+    required String localPlayerId,
+    String? roomCode,
+    bool ownsTransport = false,
+  }) {
+    _snapshotSub?.cancel();
+    _privateRoleSub?.cancel();
+    _connSub?.cancel();
+    _errorSub?.cancel();
+    _chatSub?.cancel();
+
+    _onlineTransport = transport;
+    _ownsOnlineTransport = ownsTransport;
+
+    if (roomCode != null) {
+      final normalized = roomCode.toUpperCase();
+      if (_privateRoomCode != normalized) {
+        clearPrivateRole();
+        _privateRoomCode = normalized;
+      }
+    }
+    _privatePlayerId = localPlayerId;
+    _localRevealAckSent = false;
+
+    _connSub = transport.connectionStatus.listen((status) {
+      emit(state.copyWith(connectionStatus: status));
+    });
+
+    _errorSub = transport.errors.listen((message) {
+      emit(state.copyWith(errorMessage: message, isLoading: false));
+    });
+
+    _privateRoleSub = transport.privateRoles.listen(applyPrivateRole);
+
+    _snapshotSub = transport.snapshots.listen((dto) {
+      applyRoomSnapshot(dto, localPlayerId: localPlayerId);
+    });
+
+    _chatSub = transport.chatMessages.listen((msg) {
+      if (state.chatMessages.any((m) => m.id == msg.id)) return;
+      emit(state.copyWith(chatMessages: [...state.chatMessages, msg]));
+    });
+  }
+
+  Future<bool> createOnlineRoom({
+    required String playerName,
+    String? avatarEmoji,
+    int? avatarColorValue,
+    String? serverUrl,
+  }) async {
+    final trimmedName = playerName.trim();
+    if (trimmedName.isEmpty) {
+      emit(state.copyWith(errorMessage: 'Nama pemain tidak boleh kosong.'));
+      return false;
+    }
+
+    emit(state.copyWith(isLoading: true, clearError: true));
+    await _disposeOnlineTransport();
+
+    final resolvedUrl = ServerConfig.normalizeUrl(
+      serverUrl ?? await ServerConfig.loadUrl(),
+    );
+    await ServerConfig.saveUrl(resolvedUrl);
+
+    final transport = OnlineGameSession(serverUrl: resolvedUrl);
+    RoomSnapshotDto? bufferedSnapshot;
+    StreamSubscription<RoomSnapshotDto>? tempSnapSub;
+    StreamSubscription<ConnectionStatus>? tempSub;
+    try {
+      tempSub = transport.connectionStatus.listen((status) {
+        emit(state.copyWith(connectionStatus: status));
+      });
+      tempSnapSub = transport.snapshots.listen((dto) {
+        bufferedSnapshot = dto;
+      });
+      final cred = await transport.createRoom(
+        playerName: trimmedName,
+        avatarEmoji: avatarEmoji,
+        avatarColorValue: avatarColorValue,
+        settings: RoomSettingsPayload(
+          playerCount: state.playerCount,
+          undercoverCount: state.undercoverCount,
+          mrWhiteCount: state.mrWhiteCount,
+          category: state.selectedCategory,
+          useTimer: state.useTimer,
+          totalRounds: state.totalRounds,
+        ),
+      );
+      await tempSub.cancel();
+      await tempSnapSub.cancel();
+      bindOnlineSession(
+        transport,
+        localPlayerId: cred.playerId,
+        roomCode: cred.roomCode,
+        ownsTransport: true,
+      );
+      emit(
+        state.copyWith(
+          roomCode: cred.roomCode,
+          localPlayerId: cred.playerId,
+          hostId: cred.playerId,
+          connectionStatus: ConnectionStatus.connected,
+          isLoading: false,
+          clearError: true,
+        ),
+      );
+      if (bufferedSnapshot != null) {
+        applyRoomSnapshot(bufferedSnapshot!, localPlayerId: cred.playerId);
+      }
+      return true;
+    } catch (e) {
+      await tempSub?.cancel();
+      await tempSnapSub?.cancel();
+      await transport.dispose();
+      emit(
+        state.copyWith(
+          isLoading: false,
+          connectionStatus: ConnectionStatus.disconnected,
+          errorMessage: 'Gagal membuat room: $e',
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> joinOnlineRoom({
+    required String roomCode,
+    required String playerName,
+    String? avatarEmoji,
+    int? avatarColorValue,
+    String? serverUrl,
+  }) async {
+    final cleanCode = roomCode.trim().toUpperCase();
+    final trimmedName = playerName.trim();
+    if (cleanCode.length < 4) {
+      emit(state.copyWith(errorMessage: 'Masukkan kode room yang valid.'));
+      return false;
+    }
+    if (trimmedName.isEmpty) {
+      emit(state.copyWith(errorMessage: 'Nama pemain tidak boleh kosong.'));
+      return false;
+    }
+
+    emit(state.copyWith(isLoading: true, clearError: true));
+    await _disposeOnlineTransport();
+
+    final resolvedUrl = ServerConfig.normalizeUrl(
+      serverUrl ?? await ServerConfig.loadUrl(),
+    );
+    await ServerConfig.saveUrl(resolvedUrl);
+
+    final transport = OnlineGameSession(serverUrl: resolvedUrl);
+    RoomSnapshotDto? bufferedSnapshot;
+    StreamSubscription<RoomSnapshotDto>? tempSnapSub;
+    StreamSubscription<ConnectionStatus>? tempSub;
+    try {
+      tempSub = transport.connectionStatus.listen((status) {
+        emit(state.copyWith(connectionStatus: status));
+      });
+      tempSnapSub = transport.snapshots.listen((dto) {
+        bufferedSnapshot = dto;
+      });
+      final cred = await transport.joinRoom(
+        roomCode: cleanCode,
+        playerName: trimmedName,
+        avatarEmoji: avatarEmoji,
+        avatarColorValue: avatarColorValue,
+      );
+      await tempSub.cancel();
+      await tempSnapSub.cancel();
+      bindOnlineSession(
+        transport,
+        localPlayerId: cred.playerId,
+        roomCode: cred.roomCode,
+        ownsTransport: true,
+      );
+      emit(
+        state.copyWith(
+          roomCode: cred.roomCode,
+          localPlayerId: cred.playerId,
+          connectionStatus: ConnectionStatus.connected,
+          isLoading: false,
+          clearError: true,
+        ),
+      );
+      if (bufferedSnapshot != null) {
+        applyRoomSnapshot(bufferedSnapshot!, localPlayerId: cred.playerId);
+      }
+      return true;
+    } catch (e) {
+      await tempSub?.cancel();
+      await tempSnapSub?.cancel();
+      await transport.dispose();
+      emit(
+        state.copyWith(
+          isLoading: false,
+          connectionStatus: ConnectionStatus.disconnected,
+          errorMessage: 'Gagal gabung room: $e',
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<void> startOnlineGame() async {
+    final transport = _onlineTransport;
+    final roomCode = state.roomCode;
+    if (transport == null || roomCode == null) return;
+    emit(state.copyWith(isLoading: true, clearError: true));
+    try {
+      await transport.startGame(roomCode);
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isLoading: false,
+          errorMessage: 'Gagal memulai permainan online: $e',
+        ),
+      );
+    }
+  }
+
+  Future<void> leaveOnlineRoom() async {
+    final transport = _onlineTransport;
+    final roomCode = state.roomCode;
+    if (transport != null && roomCode != null) {
+      try {
+        await transport.leaveRoom(roomCode);
+      } catch (_) {}
+    }
+    await _disposeOnlineTransport();
+    clearPrivateRole();
+    _localRevealAckSent = false;
+    _hasRecordedOnlineGameOver = false;
+    emit(
+      GameState(
+        phase: RoundPhase.lobby,
+        includeMrWhite: state.includeMrWhite,
+        selectedCategory: state.selectedCategory,
+        availableCategories: state.availableCategories,
+        undercoverCount: state.undercoverCount,
+        mrWhiteCount: state.mrWhiteCount,
+        playerCount: state.playerCount,
+        usedPairIds: state.usedPairIds,
+        useTimer: state.useTimer,
+        totalRounds: state.totalRounds,
+      ),
+    );
+  }
+
+  Future<void> _disposeOnlineTransport() async {
+    await _snapshotSub?.cancel();
+    await _privateRoleSub?.cancel();
+    await _connSub?.cancel();
+    await _errorSub?.cancel();
+    await _chatSub?.cancel();
+    _snapshotSub = null;
+    _privateRoleSub = null;
+    _connSub = null;
+    _errorSub = null;
+    _chatSub = null;
+    if (_ownsOnlineTransport && _onlineTransport != null) {
+      await _onlineTransport!.dispose();
+    }
+    _onlineTransport = null;
+    _ownsOnlineTransport = false;
+  }
+
+  void applyPrivateRole(PrivatePlayerSecret secret) {
+    final normalizedRoom = secret.roomCode.toUpperCase();
+    final expectedPlayerId = _privatePlayerId ?? state.localPlayerId;
+
+    if (expectedPlayerId != null && secret.playerId != expectedPlayerId) {
+      return;
+    }
+
+    _privateRoomCode = normalizedRoom;
+    _privatePlayerId = secret.playerId;
+    _privateRole = secret.role;
+    _privateSecretWord = secret.secretWord;
+
+    if (state.players.isEmpty) return;
+
+    final updatedPlayers = state.players.map((p) {
+      if (p.id != secret.playerId) return p;
+      return p.copyWith(
+        role: secret.role ?? p.role,
+        secretWord: secret.secretWord,
+      );
+    }).toList();
+
+    emit(state.copyWith(players: updatedPlayers));
+  }
+
+  void applyRoomSnapshot(RoomSnapshotDto dto, {required String localPlayerId}) {
+    final normalizedRoom = dto.roomCode.toUpperCase();
+
+    // Jika pindah room atau ronde baru di-reset ke lobby, bersihkan rahasia lama.
+    if (_privateRoomCode != normalizedRoom || dto.phase == RoundPhase.lobby) {
+      _privateRoomCode = normalizedRoom;
+      _privateRole = null;
+      _privateSecretWord = null;
+    }
+    _privatePlayerId = localPlayerId;
+
+    // Pertahankan role/secretWord lama jika snapshot tiba sebelum private_role terbaru.
+    final previousById = {for (final p in state.players) p.id: p};
+
+    final mappedPlayers = dto.players.map((member) {
+      final prev = previousById[member.id];
+      final isLocal = member.id == localPlayerId;
+
+      final role = isLocal
+          ? (member.role ?? _privateRole ?? prev?.role ?? RoleType.civilian)
+          : (member.role ?? RoleType.civilian);
+
+      final secretWord = isLocal ? _privateSecretWord : null;
+
+      return Player(
+        id: member.id,
+        name: member.name,
+        role: role,
+        secretWord: secretWord,
+        isAlive: member.isAlive,
+        avatarEmoji: member.avatarEmoji,
+        avatarColorValue: member.avatarColorValue,
+      );
+    }).toList();
+
+    final eliminatedPlayer = dto.lastEliminatedPlayerId == null
+        ? null
+        : mappedPlayers.cast<Player?>().firstWhere(
+            (p) => p?.id == dto.lastEliminatedPlayerId,
+            orElse: () => previousById[dto.lastEliminatedPlayerId],
+          );
+
+    final revealIdx = mappedPlayers.indexWhere((p) => p.id == localPlayerId);
+    final enteringReveal =
+        dto.phase == RoundPhase.reveal && state.phase != RoundPhase.reveal;
+    if (enteringReveal || dto.phase == RoundPhase.lobby) {
+      _localRevealAckSent = false;
+      _hasRecordedOnlineGameOver = false;
+    }
+
+    final connectedMap = {
+      for (final member in dto.players) member.id: member.isConnected,
+    };
+
+    var nextLeaderboard = state.leaderboard;
+    var nextCompletedMatches = state.completedMatches;
+    final enteringGameOver =
+        dto.phase == RoundPhase.gameOver && state.phase != RoundPhase.gameOver;
+    if (enteringGameOver && dto.winner != null && !_hasRecordedOnlineGameOver) {
+      _hasRecordedOnlineGameOver = true;
+      nextLeaderboard = LeaderboardEntry.applyRoundResult(
+        current: state.leaderboard,
+        players: mappedPlayers,
+        winner: dto.winner!,
+        usePlayerIdAsKey: true,
+      );
+      nextCompletedMatches = state.completedMatches + 1;
+    }
+
+    final shouldClearChat = dto.phase == RoundPhase.lobby || enteringReveal;
+
+    emit(
+      state.copyWith(
+        phase: dto.phase,
+        players: mappedPlayers,
+        activeWordPair: dto.activeWordPair,
+        clearActiveWordPair: dto.activeWordPair == null,
+        roomCode: normalizedRoom,
+        localPlayerId: localPlayerId,
+        hostId: dto.hostId,
+        submittedVoterIds: dto.submittedVoterIds,
+        playerConnectedById: connectedMap,
+        playerCount: dto.settings.playerCount,
+        undercoverCount: dto.settings.undercoverCount,
+        mrWhiteCount: dto.settings.mrWhiteCount,
+        includeMrWhite: dto.settings.mrWhiteCount > 0,
+        selectedCategory: dto.settings.category,
+        useTimer: dto.settings.useTimer,
+        totalRounds: dto.settings.totalRounds,
+        roundNumber: dto.roundNumber,
+        revealIndex: revealIdx >= 0 ? revealIdx : 0,
+        isCurrentRoleRevealed: enteringReveal
+            ? false
+            : state.isCurrentRoleRevealed,
+        votes: dto.votes,
+        lastVoteResult: dto.lastVoteResult,
+        clearLastVoteResult: dto.lastVoteResult == null,
+        lastEliminatedPlayer: eliminatedPlayer,
+        clearLastEliminatedPlayer: eliminatedPlayer == null,
+        pendingMrWhitePlayerId: dto.pendingMrWhitePlayerId,
+        clearPendingMrWhite: dto.pendingMrWhitePlayerId == null,
+        winner: dto.winner,
+        clearWinner: dto.winner == null,
+        phaseEndsAtEpochMs: dto.phaseEndsAtEpochMs,
+        clearPhaseEndsAtEpochMs: dto.phaseEndsAtEpochMs == null,
+        currentSpeakerId: dto.currentSpeakerId,
+        clearCurrentSpeakerId: dto.currentSpeakerId == null,
+        turnEndsAtEpochMs: dto.turnEndsAtEpochMs,
+        clearTurnEndsAtEpochMs: dto.turnEndsAtEpochMs == null,
+        turnsComplete: dto.turnsComplete,
+        turnOrder: dto.turnOrder,
+        completedMatches: nextCompletedMatches,
+        leaderboard: nextLeaderboard,
+        chatMessages: shouldClearChat ? const [] : state.chatMessages,
+        isLoading: false,
+        clearError: true,
+      ),
+    );
+  }
+
+  void clearPrivateRole() {
+    _privateRoomCode = null;
+    _privateRole = null;
+    _privateSecretWord = null;
+  }
+
+  bool get hasLocalRevealAckSent => _localRevealAckSent;
+
+  @override
+  Future<void> close() async {
+    await _disposeOnlineTransport();
+    return super.close();
   }
 
   Future<void> _initializeSettingsAndCategories() async {
@@ -55,6 +509,7 @@ class GameCubit extends Cubit<GameState> {
           mrWhiteCount: saved.mrWhiteCount,
           includeMrWhite: saved.mrWhiteCount > 0,
           useTimer: saved.useTimer,
+          totalRounds: saved.totalRounds,
           selectedCategory:
               (savedCategory != null && savedCategory.trim().isNotEmpty)
               ? savedCategory
@@ -67,6 +522,7 @@ class GameCubit extends Cubit<GameState> {
   }
 
   Future<void> _persistSettings() {
+    if (!enableLocalPersistence) return Future.value();
     return settingsStorage.save(
       SavedGameSettings(
         playerCount: state.playerCount,
@@ -74,6 +530,7 @@ class GameCubit extends Cubit<GameState> {
         mrWhiteCount: state.mrWhiteCount,
         useTimer: state.useTimer,
         selectedCategory: state.selectedCategory,
+        totalRounds: state.totalRounds,
       ),
     );
   }
@@ -81,7 +538,8 @@ class GameCubit extends Cubit<GameState> {
   Future<void> loadCategories() async {
     final result = await wordRepository.getCategories(assetPath: assetPath);
     if (result case Success(:final data) when data.isNotEmpty) {
-      final nextCategory = data.contains(state.selectedCategory)
+      final nextCategory =
+          !enableLocalPersistence || data.contains(state.selectedCategory)
           ? state.selectedCategory
           : data.first;
 
@@ -97,6 +555,61 @@ class GameCubit extends Cubit<GameState> {
   void setUseTimer(bool value) {
     emit(state.copyWith(useTimer: value, clearError: true));
     _persistSettings();
+  }
+
+  void setTotalRounds(int count) {
+    emit(state.copyWith(totalRounds: count.clamp(1, 10), clearError: true));
+    _persistSettings();
+  }
+
+  void sendChatMessage(String text, {String? senderId}) {
+    if (!state.isOnline) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    final sender = state.localPlayer;
+    if (sender == null || !sender.isAlive) return;
+
+    if (!state.turnsComplete &&
+        state.currentSpeakerId != null &&
+        state.currentSpeakerId != sender.id) {
+      emit(
+        state.copyWith(errorMessage: 'Bukan giliran kamu untuk mengirim pesan.'),
+      );
+      return;
+    }
+
+    final message = ChatMessage(
+      id: '${DateTime.now().microsecondsSinceEpoch}_${state.chatMessages.length}',
+      senderId: sender.id,
+      senderName: sender.name,
+      text: trimmed,
+      timestamp: DateTime.now(),
+      senderAvatarEmoji: sender.avatarEmoji,
+      senderAvatarColorValue: sender.avatarColorValue,
+    );
+    emit(
+      state.copyWith(
+        chatMessages: [...state.chatMessages, message],
+        clearError: true,
+      ),
+    );
+
+    final transport = _onlineTransport;
+    final roomCode = state.roomCode;
+    if (transport != null && roomCode != null) {
+      transport
+          .sendChatMessage(
+            roomCode: roomCode,
+            text: trimmed,
+            clientMessageId: message.id,
+          )
+          .catchError((Object e) {
+            emit(
+              state.copyWith(errorMessage: 'Gagal mengirim pesan: $e'),
+            );
+          });
+    }
   }
 
   void toggleIncludeMrWhite(bool value) {
@@ -163,6 +676,7 @@ class GameCubit extends Cubit<GameState> {
   Future<void> startGame(
     List<String> playerNames, {
     List<PlayerProfileInput>? playerProfiles,
+    bool preserveSeries = false,
   }) async {
     emit(state.copyWith(isLoading: true, clearError: true));
 
@@ -196,6 +710,9 @@ class GameCubit extends Cubit<GameState> {
             revealIndex: 0,
             isCurrentRoleRevealed: false,
             votes: const {},
+            completedMatches: preserveSeries ? state.completedMatches : 0,
+            leaderboard: preserveSeries ? state.leaderboard : const [],
+            chatMessages: const [],
             clearLastVoteResult: true,
             clearLastEliminatedPlayer: true,
             clearPendingMrWhite: true,
@@ -213,6 +730,24 @@ class GameCubit extends Cubit<GameState> {
 
   void nextRevealPlayer() {
     if (state.phase != RoundPhase.reveal) return;
+
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport == null || roomCode == null || _localRevealAckSent) return;
+      _localRevealAckSent = true;
+      emit(state.copyWith(isLoading: true, clearError: true));
+      transport.advanceReveal(roomCode).catchError((Object e) {
+        _localRevealAckSent = false;
+        emit(
+          state.copyWith(
+            isLoading: false,
+            errorMessage: 'Gagal konfirmasi kartu: $e',
+          ),
+        );
+      });
+      return;
+    }
 
     final nextIndex = state.revealIndex + 1;
     if (nextIndex < state.players.length) {
@@ -236,6 +771,23 @@ class GameCubit extends Cubit<GameState> {
 
   void startVoting() {
     if (state.phase != RoundPhase.discussion) return;
+
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport == null || roomCode == null) return;
+      if (!state.isHost) {
+        emit(
+          state.copyWith(errorMessage: 'Hanya host yang bisa memulai voting.'),
+        );
+        return;
+      }
+      transport.startVoting(roomCode).catchError((Object e) {
+        emit(state.copyWith(errorMessage: 'Gagal memulai voting: $e'));
+      });
+      return;
+    }
+
     emit(
       state.copyWith(
         phase: RoundPhase.voting,
@@ -264,6 +816,27 @@ class GameCubit extends Cubit<GameState> {
   }
 
   Future<void> eliminatePlayerDirectly(String targetPlayerId) async {
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport == null || roomCode == null) return;
+      emit(state.copyWith(isLoading: true, clearError: true));
+      try {
+        await transport.submitVote(
+          roomCode: roomCode,
+          targetPlayerId: targetPlayerId,
+        );
+      } catch (e) {
+        emit(
+          state.copyWith(
+            isLoading: false,
+            errorMessage: 'Gagal mengirim vote: $e',
+          ),
+        );
+      }
+      return;
+    }
+
     emit(state.copyWith(isLoading: true, clearError: true));
     await _eliminateTarget(
       targetPlayerId,
@@ -351,7 +924,20 @@ class GameCubit extends Cubit<GameState> {
     }
 
     if (state.winner != null) {
-      emit(state.copyWith(phase: RoundPhase.gameOver, clearError: true));
+      final updatedLeaderboard = LeaderboardEntry.applyRoundResult(
+        current: state.leaderboard,
+        players: state.players,
+        winner: state.winner!,
+        usePlayerIdAsKey: false,
+      );
+      emit(
+        state.copyWith(
+          phase: RoundPhase.gameOver,
+          completedMatches: state.completedMatches + 1,
+          leaderboard: updatedLeaderboard,
+          clearError: true,
+        ),
+      );
       return;
     }
 
@@ -365,6 +951,24 @@ class GameCubit extends Cubit<GameState> {
   }
 
   Future<void> submitMrWhiteGuess(String guess) async {
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport == null || roomCode == null) return;
+      emit(state.copyWith(isLoading: true, clearError: true));
+      try {
+        await transport.submitMrWhiteGuess(roomCode: roomCode, guess: guess);
+      } catch (e) {
+        emit(
+          state.copyWith(
+            isLoading: false,
+            errorMessage: 'Gagal mengirim tebakan: $e',
+          ),
+        );
+      }
+      return;
+    }
+
     final mrWhiteId = state.pendingMrWhitePlayerId;
     final civilianWord = state.activeWordPair?.civilian;
 
@@ -392,10 +996,19 @@ class GameCubit extends Cubit<GameState> {
         emit(state.copyWith(isLoading: false, errorMessage: failure.message));
       case Success(:final data):
         if (data.isCorrect || data.winner != null) {
+          final resolvedWinner = data.winner ?? RoleType.mrWhite;
+          final updatedLeaderboard = LeaderboardEntry.applyRoundResult(
+            current: state.leaderboard,
+            players: state.players,
+            winner: resolvedWinner,
+            usePlayerIdAsKey: false,
+          );
           emit(
             state.copyWith(
               phase: RoundPhase.gameOver,
-              winner: data.winner ?? RoleType.mrWhite,
+              winner: resolvedWinner,
+              completedMatches: state.completedMatches + 1,
+              leaderboard: updatedLeaderboard,
               clearPendingMrWhite: true,
               isLoading: false,
             ),
@@ -416,6 +1029,32 @@ class GameCubit extends Cubit<GameState> {
   }
 
   Future<void> rematchSamePlayers() async {
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport == null || roomCode == null) return;
+      if (!state.isHost) {
+        emit(
+          state.copyWith(
+            errorMessage: 'Hanya host yang bisa memulai ronde baru.',
+          ),
+        );
+        return;
+      }
+      emit(state.copyWith(isLoading: true, clearError: true));
+      try {
+        await transport.rematch(roomCode);
+      } catch (e) {
+        emit(
+          state.copyWith(
+            isLoading: false,
+            errorMessage: 'Gagal memulai ronde baru: $e',
+          ),
+        );
+      }
+      return;
+    }
+
     final profiles = state.players
         .map(
           (p) => PlayerProfileInput(
@@ -432,10 +1071,15 @@ class GameCubit extends Cubit<GameState> {
     await startGame(
       profiles.map((p) => p.name).toList(),
       playerProfiles: profiles,
+      preserveSeries: !state.isSeriesComplete,
     );
   }
 
   void returnToLobby() {
+    if (state.isOnline) {
+      leaveOnlineRoom();
+      return;
+    }
     emit(
       GameState(
         phase: RoundPhase.lobby,
@@ -447,6 +1091,7 @@ class GameCubit extends Cubit<GameState> {
         playerCount: state.playerCount,
         usedPairIds: state.usedPairIds,
         useTimer: state.useTimer,
+        totalRounds: state.totalRounds,
       ),
     );
   }

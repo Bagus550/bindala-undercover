@@ -1,0 +1,476 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+import '../../domain/entities/chat_message.dart';
+import '../../domain/entities/player_session_models.dart';
+import '../../domain/entities/role_type.dart';
+import '../../domain/entities/round_phase.dart';
+import '../../domain/entities/vote_result.dart';
+import '../../domain/entities/word_pair.dart';
+import '../../domain/repositories/game_session_repository.dart';
+
+abstract class CredentialStore {
+  Future<void> save(ReconnectCredential credential);
+  Future<ReconnectCredential?> load(String roomCode);
+  Future<void> clear(String roomCode);
+}
+
+class SharedPrefsCredentialStore implements CredentialStore {
+  static const _prefix = 'bindala_undercover_cred_v1_';
+
+  @override
+  Future<void> save(ReconnectCredential credential) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      '$_prefix${credential.roomCode.toUpperCase()}',
+      jsonEncode({
+        'roomCode': credential.roomCode.toUpperCase(),
+        'playerId': credential.playerId,
+        'reconnectToken': credential.reconnectToken,
+      }),
+    );
+  }
+
+  @override
+  Future<ReconnectCredential?> load(String roomCode) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('$_prefix${roomCode.toUpperCase()}');
+    if (raw == null) return null;
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    return ReconnectCredential(
+      roomCode: map['roomCode'] as String,
+      playerId: map['playerId'] as String,
+      reconnectToken: map['reconnectToken'] as String,
+    );
+  }
+
+  @override
+  Future<void> clear(String roomCode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('$_prefix${roomCode.toUpperCase()}');
+  }
+}
+
+class OnlineGameSession implements GameSessionTransport {
+  final String serverUrl;
+  final CredentialStore credentialStore;
+
+  final _snapshots = StreamController<RoomSnapshotDto>.broadcast();
+  final _privateRoles = StreamController<PrivatePlayerSecret>.broadcast();
+  final _connectionStatus = StreamController<ConnectionStatus>.broadcast();
+  final _errors = StreamController<String>.broadcast();
+  final _chatMessages = StreamController<ChatMessage>.broadcast();
+
+  io.Socket? _socket;
+  int _lastAppliedVersion = -1;
+  ReconnectCredential? _activeCredential;
+
+  OnlineGameSession({required this.serverUrl, CredentialStore? credentialStore})
+    : credentialStore = credentialStore ?? SharedPrefsCredentialStore();
+
+  @override
+  Stream<RoomSnapshotDto> get snapshots => _snapshots.stream;
+
+  @override
+  Stream<PrivatePlayerSecret> get privateRoles => _privateRoles.stream;
+
+  @override
+  Stream<ConnectionStatus> get connectionStatus => _connectionStatus.stream;
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  @override
+  Stream<ChatMessage> get chatMessages => _chatMessages.stream;
+
+  Future<io.Socket> _ensureSocket() async {
+    if (_socket != null) {
+      if (!_socket!.connected) {
+        _connectionStatus.add(ConnectionStatus.reconnecting);
+        _socket!.connect();
+      }
+      return _socket!;
+    }
+
+    _connectionStatus.add(ConnectionStatus.connecting);
+    final socket = io.io(
+      serverUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket', 'polling'])
+          .disableAutoConnect()
+          .enableReconnection()
+          .setReconnectionAttempts(10)
+          .setReconnectionDelay(1000)
+          .build(),
+    );
+
+    socket.onConnect((_) async {
+      _connectionStatus.add(ConnectionStatus.connected);
+      final cred = _activeCredential;
+      if (cred != null) {
+        socket.emit('reconnect_room', {
+          'roomCode': cred.roomCode,
+          'playerId': cred.playerId,
+          'reconnectToken': cred.reconnectToken,
+        });
+      }
+    });
+
+    socket.onReconnectAttempt((_) {
+      _connectionStatus.add(ConnectionStatus.reconnecting);
+    });
+
+    socket.onDisconnect((_) {
+      _connectionStatus.add(ConnectionStatus.disconnected);
+    });
+
+    socket.on('room_snapshot', (data) {
+      if (data is! Map) return;
+      final dto = _parseSnapshot(Map<String, dynamic>.from(data));
+      if (dto.roomCode != _activeCredential?.roomCode) {
+        _lastAppliedVersion = -1;
+      }
+      if (dto.version <= _lastAppliedVersion) return;
+      _lastAppliedVersion = dto.version;
+      _snapshots.add(dto);
+    });
+
+    socket.on('private_role', (data) {
+      if (data is! Map) return;
+      final map = Map<String, dynamic>.from(data);
+      _privateRoles.add(
+        PrivatePlayerSecret(
+          roomCode: (map['roomCode'] as String).toUpperCase(),
+          playerId: map['playerId'] as String,
+          role: _parseRole(map['role'] as String?),
+          secretWord: map['secretWord'] as String?,
+        ),
+      );
+    });
+
+    socket.on('room_error', (data) {
+      if (data is Map && data['message'] != null) {
+        _errors.add(data['message'].toString());
+      }
+    });
+
+    socket.on('chat_message', (data) {
+      if (data is! Map) return;
+      final map = Map<String, dynamic>.from(data);
+      final text = map['text']?.toString().trim() ?? '';
+      if (text.isEmpty) return;
+      final rawTs = map['timestamp'];
+      final timestamp = switch (rawTs) {
+        int ms => DateTime.fromMillisecondsSinceEpoch(ms),
+        num n => DateTime.fromMillisecondsSinceEpoch(n.toInt()),
+        String s => DateTime.tryParse(s) ?? DateTime.now(),
+        _ => DateTime.now(),
+      };
+      _chatMessages.add(
+        ChatMessage(
+          id:
+              (map['id'] ??
+                      map['clientMessageId'] ??
+                      '${timestamp.microsecondsSinceEpoch}')
+                  .toString(),
+          senderId: (map['senderId'] ?? '').toString(),
+          senderName: (map['senderName'] ?? 'Pemain').toString(),
+          text: text,
+          timestamp: timestamp,
+          senderAvatarEmoji: map['avatarEmoji'] as String?,
+          senderAvatarColorValue: (map['avatarColorValue'] as num?)?.toInt(),
+        ),
+      );
+    });
+
+    _socket = socket;
+    socket.connect();
+
+    final completer = Completer<void>();
+    socket.once('connect', (_) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    socket.once('connect_error', (err) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('Gagal terhubung ke server: $err'));
+      }
+    });
+    await completer.future.timeout(const Duration(seconds: 10));
+    return socket;
+  }
+
+  Future<ReconnectCredential> _authAck(
+    String event,
+    Map<String, dynamic> payload,
+  ) async {
+    final socket = await _ensureSocket();
+    final completer = Completer<ReconnectCredential>();
+
+    socket.emitWithAck(
+      event,
+      payload,
+      ack: (res) {
+        if (res is Map && res['ok'] == true) {
+          final cred = ReconnectCredential(
+            roomCode: (res['roomCode'] as String).toUpperCase(),
+            playerId: res['playerId'] as String,
+            reconnectToken: res['reconnectToken'] as String,
+          );
+          _activeCredential = cred;
+          _lastAppliedVersion = -1;
+          credentialStore.save(cred).then((_) {
+            if (!completer.isCompleted) completer.complete(cred);
+          });
+        } else {
+          final msg =
+              (res is Map ? res['message'] : null) ?? 'Autentikasi room gagal.';
+          if (!completer.isCompleted) {
+            completer.completeError(StateError(msg.toString()));
+          }
+        }
+      },
+    );
+
+    return completer.future.timeout(const Duration(seconds: 10));
+  }
+
+  @override
+  Future<ReconnectCredential> createRoom({
+    required String playerName,
+    required RoomSettingsPayload settings,
+    String? avatarEmoji,
+    int? avatarColorValue,
+  }) {
+    return _authAck('create_room', {
+      'name': playerName,
+      'avatarEmoji': avatarEmoji,
+      'avatarColorValue': avatarColorValue,
+      'settings': settings.toJson(),
+    });
+  }
+
+  @override
+  Future<ReconnectCredential> joinRoom({
+    required String roomCode,
+    required String playerName,
+    String? avatarEmoji,
+    int? avatarColorValue,
+  }) {
+    return _authAck('join_room', {
+      'roomCode': roomCode.trim().toUpperCase(),
+      'name': playerName,
+      'avatarEmoji': avatarEmoji,
+      'avatarColorValue': avatarColorValue,
+    });
+  }
+
+  @override
+  Future<void> reconnect(ReconnectCredential credential) async {
+    _activeCredential = credential;
+    _lastAppliedVersion = -1;
+    final socket = await _ensureSocket();
+    socket.emit('reconnect_room', {
+      'roomCode': credential.roomCode.toUpperCase(),
+      'playerId': credential.playerId,
+      'reconnectToken': credential.reconnectToken,
+    });
+  }
+
+  @override
+  Future<void> startGame(String roomCode) async {
+    final socket = await _ensureSocket();
+    socket.emit('start_game', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
+  Future<void> advanceReveal(String roomCode) async {
+    final socket = await _ensureSocket();
+    socket.emit('advance_reveal', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
+  Future<void> startVoting(String roomCode) async {
+    final socket = await _ensureSocket();
+    socket.emit('start_voting', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
+  Future<void> submitVote({
+    required String roomCode,
+    required String targetPlayerId,
+  }) async {
+    final socket = await _ensureSocket();
+    socket.emit('submit_vote', {
+      'roomCode': roomCode.toUpperCase(),
+      'targetPlayerId': targetPlayerId,
+    });
+  }
+
+  @override
+  Future<void> submitMrWhiteGuess({
+    required String roomCode,
+    required String guess,
+  }) async {
+    final socket = await _ensureSocket();
+    socket.emit('submit_mr_white_guess', {
+      'roomCode': roomCode.toUpperCase(),
+      'guess': guess,
+    });
+  }
+
+  @override
+  Future<void> sendChatMessage({
+    required String roomCode,
+    required String text,
+    String? clientMessageId,
+  }) async {
+    final socket = await _ensureSocket();
+    socket.emit('send_chat_message', {
+      'roomCode': roomCode.toUpperCase(),
+      'text': text,
+      'clientMessageId': ?clientMessageId,
+    });
+  }
+
+  @override
+  Future<void> rematch(String roomCode) async {
+    final socket = await _ensureSocket();
+    socket.emit('rematch', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
+  Future<void> leaveRoom(String roomCode) async {
+    final normalized = roomCode.toUpperCase();
+    _socket?.emit('leave_room', {'roomCode': normalized});
+    await credentialStore.clear(normalized);
+    if (_activeCredential?.roomCode == normalized) {
+      _activeCredential = null;
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    _socket?.dispose();
+    _socket = null;
+    await _snapshots.close();
+    await _privateRoles.close();
+    await _connectionStatus.close();
+    await _errors.close();
+    await _chatMessages.close();
+  }
+
+  RoomSnapshotDto _parseSnapshot(Map<String, dynamic> json) {
+    final rawPlayers = (json['players'] as List? ?? const []);
+    final players = rawPlayers.map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      return PlayerIdentity(
+        id: m['id'] as String,
+        name: m['name'] as String,
+        isAlive: m['isAlive'] as bool? ?? true,
+        isHost: m['isHost'] as bool? ?? false,
+        isConnected: m['isConnected'] as bool? ?? true,
+        avatarEmoji: m['avatarEmoji'] as String?,
+        avatarColorValue: (m['avatarColorValue'] as num?)?.toInt(),
+        role: _parseRole(m['role'] as String?),
+      );
+    }).toList();
+
+    final rawSettings = Map<String, dynamic>.from(
+      json['settings'] as Map? ?? const {},
+    );
+    final rawVotes = Map<String, dynamic>.from(
+      json['votes'] as Map? ?? const {},
+    );
+    final rawSubmitted = (json['submittedVoterIds'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toSet();
+
+    VoteResult? voteResult;
+    if (json['lastVoteResult'] is Map) {
+      final vr = Map<String, dynamic>.from(json['lastVoteResult'] as Map);
+      final outcomeStr = vr['outcome'] as String?;
+      final outcome = outcomeStr == 'tieSkip'
+          ? VoteOutcomeType.tieSkip
+          : VoteOutcomeType.eliminated;
+      final tiedIds = (vr['tiedPlayerIds'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      final rawTally = vr['tally'] is Map
+          ? Map<String, dynamic>.from(vr['tally'] as Map)
+          : const <String, dynamic>{};
+      voteResult = VoteResult(
+        outcome: outcome,
+        targetPlayerId: vr['targetPlayerId'] as String?,
+        tiedPlayerIds: tiedIds,
+        tally: rawTally.map(
+          (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+        ),
+      );
+    }
+
+    final category = rawSettings['category'] as String? ?? 'Makanan & Minuman';
+    WordPair? activeWordPair;
+    if (json['activeWordPair'] is Map) {
+      final wp = Map<String, dynamic>.from(json['activeWordPair'] as Map);
+      activeWordPair = WordPair(
+        id: (wp['id'] ?? '').toString(),
+        category: category,
+        civilian: (wp['civilian'] ?? '').toString(),
+        undercover: (wp['undercover'] ?? '').toString(),
+      );
+    }
+
+    final turnOrder = (json['turnOrder'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+
+    return RoomSnapshotDto(
+      roomCode: (json['roomCode'] as String).toUpperCase(),
+      version: (json['version'] as num?)?.toInt() ?? 0,
+      phase: RoundPhase.values.byName(json['phase'] as String? ?? 'lobby'),
+      roundNumber: (json['roundNumber'] as num?)?.toInt() ?? 1,
+      hostId: json['hostId'] as String? ?? '',
+      settings: RoomSettingsPayload(
+        playerCount:
+            (rawSettings['playerCount'] as num?)?.toInt() ??
+            players.length.clamp(3, 12),
+        undercoverCount: (rawSettings['undercoverCount'] as num?)?.toInt() ?? 1,
+        mrWhiteCount: (rawSettings['mrWhiteCount'] as num?)?.toInt() ?? 1,
+        category: category,
+        useTimer: rawSettings['useTimer'] as bool? ?? true,
+        totalRounds: ((rawSettings['totalRounds'] as num?)?.toInt() ?? 3).clamp(
+          1,
+          10,
+        ),
+      ),
+      players: players,
+      votes: rawVotes.map((k, v) => MapEntry(k.toString(), v.toString())),
+      submittedVoterIds: rawSubmitted,
+      lastVoteResult: voteResult,
+      lastEliminatedPlayerId: json['lastEliminatedPlayerId'] as String?,
+      pendingMrWhitePlayerId: json['pendingMrWhitePlayerId'] as String?,
+      winner: _parseRole(json['winner'] as String?),
+      phaseEndsAtEpochMs: (json['phaseEndsAtEpochMs'] as num?)?.toInt(),
+      activeWordPair: activeWordPair,
+      currentSpeakerId: json['currentSpeakerId'] as String?,
+      turnEndsAtEpochMs: (json['turnEndsAtEpochMs'] as num?)?.toInt(),
+      turnsComplete: json['turnsComplete'] as bool? ?? false,
+      turnOrder: turnOrder,
+    );
+  }
+
+  RoleType? _parseRole(String? value) {
+    if (value == null) return null;
+    return switch (value) {
+      'civilian' => RoleType.civilian,
+      'undercover' => RoleType.undercover,
+      'mrWhite' || 'mr_white' => RoleType.mrWhite,
+      _ => null,
+    };
+  }
+}
