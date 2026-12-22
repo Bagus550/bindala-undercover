@@ -1,21 +1,10 @@
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ServerConfig {
-  static const String _prefKey = 'bindala_undercover_server_url_v1';
+  static const String _prefKey = 'bindala_undercover_server_url_v2';
+  static const String defaultUrl = 'https://undercover.bindala.my.id';
 
   static const String _envUrl = String.fromEnvironment('SERVER_URL');
-
-  static String get defaultUrl {
-    if (_envUrl.trim().isNotEmpty) {
-      return normalizeUrl(_envUrl);
-    }
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      // Android emulator alias ke localhost komputer host.
-      return 'http://10.0.2.2:4000';
-    }
-    return 'http://localhost:4000';
-  }
 
   static String normalizeUrl(String raw) {
     final trimmed = raw.trim();
@@ -26,6 +15,9 @@ class ServerConfig {
   }
 
   static Future<String> loadUrl() async {
+    if (_envUrl.trim().isNotEmpty) {
+      return normalizeUrl(_envUrl);
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString(_prefKey);
