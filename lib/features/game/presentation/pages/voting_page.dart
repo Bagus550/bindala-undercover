@@ -189,9 +189,22 @@ class _VotingPageState extends State<VotingPage> {
                   primaryButton: FilledButton(
                     onPressed: !canSubmitVote
                         ? null
-                        : () => cubit.eliminatePlayerDirectly(
-                            selectedPlayer!.id,
-                          ),
+                        : () {
+                            final targetName = selectedPlayer!.name;
+                            SfxService.instance.play(SfxCue.subtleTick);
+                            cubit.eliminatePlayerDirectly(selectedPlayer.id);
+                            if (isOnline) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Vote untuk $targetName terkirim.',
+                                    ),
+                                  ),
+                                );
+                            }
+                          },
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.error,
                       foregroundColor: AppColors.onError,

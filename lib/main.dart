@@ -8,6 +8,7 @@ import 'core/theme/app_theme.dart';
 import 'features/game/data/datasources/local_word_datasource.dart';
 import 'features/game/data/repositories/word_repository_impl.dart';
 import 'features/game/domain/entities/round_phase.dart';
+import 'features/game/domain/entities/vote_result.dart';
 import 'features/game/domain/rules/classic_mode_rule.dart';
 import 'features/game/domain/usecases/start_game_usecase.dart';
 import 'features/game/presentation/bloc/game_cubit.dart';
@@ -68,6 +69,30 @@ class GameFlowHost extends StatelessWidget {
           listener: (context, state) {
             ScaffoldMessenger.of(context)
                 .showSnackBar(SnackBar(content: Text(state.errorMessage!)));
+          },
+        ),
+        BlocListener<GameCubit, GameState>(
+          listenWhen: (prev, curr) =>
+              prev.phase == RoundPhase.voting &&
+              curr.phase == RoundPhase.discussion &&
+              curr.lastVoteResult?.outcome == VoteOutcomeType.tieSkip,
+          listener: (context, state) {
+            final tiedIds = state.lastVoteResult?.tiedPlayerIds ?? const [];
+            final tiedNames = tiedIds
+                .map(
+                  (id) => state.players
+                      .where((p) => p.id == id)
+                      .map((p) => p.name)
+                      .firstOrNull,
+                )
+                .whereType<String>()
+                .toList();
+            final message = tiedNames.isNotEmpty
+                ? 'Voting seri antara ${tiedNames.join(" & ")}! Lanjut diskusi.'
+                : 'Voting seri! Tidak ada pemain yang tereliminasi.';
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(content: Text(message)));
           },
         ),
         BlocListener<GameCubit, GameState>(

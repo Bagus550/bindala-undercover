@@ -12,6 +12,7 @@ class PlayerIdentity {
   final bool isConnected;
   final String? avatarEmoji;
   final int? avatarColorValue;
+  final RoleType? role;
 
   const PlayerIdentity({
     required this.id,
@@ -21,6 +22,7 @@ class PlayerIdentity {
     this.isConnected = true,
     this.avatarEmoji,
     this.avatarColorValue,
+    this.role,
   });
 }
 

@@ -9,6 +9,7 @@ import '../../domain/entities/player_session_models.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
+import '../../domain/entities/word_pair.dart';
 import '../../domain/repositories/game_session_repository.dart';
 
 abstract class CredentialStore {
@@ -170,7 +171,11 @@ class OnlineGameSession implements GameSessionTransport {
       };
       _chatMessages.add(
         ChatMessage(
-          id: (map['id'] ?? map['clientMessageId'] ?? '${timestamp.microsecondsSinceEpoch}').toString(),
+          id:
+              (map['id'] ??
+                      map['clientMessageId'] ??
+                      '${timestamp.microsecondsSinceEpoch}')
+                  .toString(),
           senderId: (map['senderId'] ?? '').toString(),
           senderName: (map['senderName'] ?? 'Pemain').toString(),
           text: text,
@@ -328,7 +333,7 @@ class OnlineGameSession implements GameSessionTransport {
     socket.emit('send_chat_message', {
       'roomCode': roomCode.toUpperCase(),
       'text': text,
-      if (clientMessageId != null) 'clientMessageId': clientMessageId,
+      'clientMessageId': ?clientMessageId,
     });
   }
 
@@ -371,6 +376,7 @@ class OnlineGameSession implements GameSessionTransport {
         isConnected: m['isConnected'] as bool? ?? true,
         avatarEmoji: m['avatarEmoji'] as String?,
         avatarColorValue: (m['avatarColorValue'] as num?)?.toInt(),
+        role: _parseRole(m['role'] as String?),
       );
     }).toList();
 
@@ -391,11 +397,37 @@ class OnlineGameSession implements GameSessionTransport {
       final outcome = outcomeStr == 'tieSkip'
           ? VoteOutcomeType.tieSkip
           : VoteOutcomeType.eliminated;
+      final tiedIds = (vr['tiedPlayerIds'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      final rawTally = vr['tally'] is Map
+          ? Map<String, dynamic>.from(vr['tally'] as Map)
+          : const <String, dynamic>{};
       voteResult = VoteResult(
         outcome: outcome,
         targetPlayerId: vr['targetPlayerId'] as String?,
+        tiedPlayerIds: tiedIds,
+        tally: rawTally.map(
+          (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+        ),
       );
     }
+
+    final category = rawSettings['category'] as String? ?? 'Makanan & Minuman';
+    WordPair? activeWordPair;
+    if (json['activeWordPair'] is Map) {
+      final wp = Map<String, dynamic>.from(json['activeWordPair'] as Map);
+      activeWordPair = WordPair(
+        id: (wp['id'] ?? '').toString(),
+        category: category,
+        civilian: (wp['civilian'] ?? '').toString(),
+        undercover: (wp['undercover'] ?? '').toString(),
+      );
+    }
+
+    final turnOrder = (json['turnOrder'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
 
     return RoomSnapshotDto(
       roomCode: (json['roomCode'] as String).toUpperCase(),
@@ -409,8 +441,12 @@ class OnlineGameSession implements GameSessionTransport {
             players.length.clamp(3, 12),
         undercoverCount: (rawSettings['undercoverCount'] as num?)?.toInt() ?? 1,
         mrWhiteCount: (rawSettings['mrWhiteCount'] as num?)?.toInt() ?? 1,
-        category: rawSettings['category'] as String? ?? 'Makanan & Minuman',
+        category: category,
         useTimer: rawSettings['useTimer'] as bool? ?? true,
+        totalRounds: ((rawSettings['totalRounds'] as num?)?.toInt() ?? 3).clamp(
+          1,
+          10,
+        ),
       ),
       players: players,
       votes: rawVotes.map((k, v) => MapEntry(k.toString(), v.toString())),
@@ -420,6 +456,11 @@ class OnlineGameSession implements GameSessionTransport {
       pendingMrWhitePlayerId: json['pendingMrWhitePlayerId'] as String?,
       winner: _parseRole(json['winner'] as String?),
       phaseEndsAtEpochMs: (json['phaseEndsAtEpochMs'] as num?)?.toInt(),
+      activeWordPair: activeWordPair,
+      currentSpeakerId: json['currentSpeakerId'] as String?,
+      turnEndsAtEpochMs: (json['turnEndsAtEpochMs'] as num?)?.toInt(),
+      turnsComplete: json['turnsComplete'] as bool? ?? false,
+      turnOrder: turnOrder,
     );
   }
 

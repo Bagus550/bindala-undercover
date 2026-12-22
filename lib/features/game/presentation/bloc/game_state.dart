@@ -41,6 +41,10 @@ class GameState {
   final int completedMatches;
   final List<LeaderboardEntry> leaderboard;
   final List<ChatMessage> chatMessages;
+  final String? currentSpeakerId;
+  final int? turnEndsAtEpochMs;
+  final bool turnsComplete;
+  final List<String> turnOrder;
 
   const GameState({
     this.phase = RoundPhase.lobby,
@@ -75,6 +79,10 @@ class GameState {
     this.completedMatches = 0,
     this.leaderboard = const [],
     this.chatMessages = const [],
+    this.currentSpeakerId,
+    this.turnEndsAtEpochMs,
+    this.turnsComplete = false,
+    this.turnOrder = const [],
   });
 
   bool get isSeriesComplete => completedMatches >= totalRounds;
@@ -152,6 +160,12 @@ class GameState {
     int? completedMatches,
     List<LeaderboardEntry>? leaderboard,
     List<ChatMessage>? chatMessages,
+    String? currentSpeakerId,
+    bool clearCurrentSpeakerId = false,
+    int? turnEndsAtEpochMs,
+    bool clearTurnEndsAtEpochMs = false,
+    bool? turnsComplete,
+    List<String>? turnOrder,
   }) {
     return GameState(
       phase: phase ?? this.phase,
@@ -199,6 +213,14 @@ class GameState {
       completedMatches: completedMatches ?? this.completedMatches,
       leaderboard: leaderboard ?? this.leaderboard,
       chatMessages: chatMessages ?? this.chatMessages,
+      currentSpeakerId: clearCurrentSpeakerId
+          ? null
+          : (currentSpeakerId ?? this.currentSpeakerId),
+      turnEndsAtEpochMs: clearTurnEndsAtEpochMs
+          ? null
+          : (turnEndsAtEpochMs ?? this.turnEndsAtEpochMs),
+      turnsComplete: turnsComplete ?? this.turnsComplete,
+      turnOrder: turnOrder ?? this.turnOrder,
     );
   }
 }

@@ -5,6 +5,7 @@ import '../../domain/entities/player_session_models.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
+import '../../domain/entities/word_pair.dart';
 
 class RoomSettingsPayload {
   final int playerCount;
@@ -12,6 +13,7 @@ class RoomSettingsPayload {
   final int mrWhiteCount;
   final String category;
   final bool useTimer;
+  final int totalRounds;
 
   const RoomSettingsPayload({
     required this.playerCount,
@@ -19,6 +21,7 @@ class RoomSettingsPayload {
     required this.mrWhiteCount,
     required this.category,
     required this.useTimer,
+    this.totalRounds = 3,
   });
 
   Map<String, dynamic> toJson() => {
@@ -27,6 +30,7 @@ class RoomSettingsPayload {
     'mrWhiteCount': mrWhiteCount,
     'category': category,
     'useTimer': useTimer,
+    'totalRounds': totalRounds,
   };
 }
 
@@ -46,6 +50,11 @@ class RoomSnapshotDto {
   final String? pendingMrWhitePlayerId;
   final RoleType? winner;
   final int? phaseEndsAtEpochMs;
+  final WordPair? activeWordPair;
+  final String? currentSpeakerId;
+  final int? turnEndsAtEpochMs;
+  final bool turnsComplete;
+  final List<String> turnOrder;
 
   const RoomSnapshotDto({
     required this.roomCode,
@@ -62,6 +71,11 @@ class RoomSnapshotDto {
     this.pendingMrWhitePlayerId,
     this.winner,
     this.phaseEndsAtEpochMs,
+    this.activeWordPair,
+    this.currentSpeakerId,
+    this.turnEndsAtEpochMs,
+    this.turnsComplete = false,
+    this.turnOrder = const [],
   });
 }
 
