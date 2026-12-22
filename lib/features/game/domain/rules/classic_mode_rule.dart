@@ -70,7 +70,9 @@ class ClassicModeRule implements GameModeRule {
     final tally = <String, int>{for (final p in alivePlayers) p.id: 0};
 
     voterToTargetId.forEach((voterId, targetId) {
-      if (aliveIds.contains(voterId) && aliveIds.contains(targetId)) {
+      if (voterId != targetId &&
+          aliveIds.contains(voterId) &&
+          aliveIds.contains(targetId)) {
         tally[targetId] = (tally[targetId] ?? 0) + 1;
       }
     });
@@ -119,6 +121,15 @@ class ClassicModeRule implements GameModeRule {
     }
     if (aliveUndercovers >= aliveCivilians && aliveUndercovers > 0) {
       return RoleType.undercover;
+    }
+    if (aliveCivilians == 0 && aliveMrWhites > 0) {
+      return RoleType.mrWhite;
+    }
+    // Edge case: hanya 1 pemain tersisa di arena (tidak bisa melanjutkan diskusi/voting).
+    if (alive.length <= 1) {
+      if (aliveUndercovers > 0) return RoleType.undercover;
+      if (aliveMrWhites > 0) return RoleType.mrWhite;
+      return RoleType.civilian;
     }
     return null;
   }

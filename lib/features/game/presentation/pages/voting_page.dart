@@ -45,6 +45,7 @@ class _VotingPageState extends State<VotingPage> {
 
         final canSubmitVote =
             selectedPlayer != null &&
+            (!isOnline || selectedPlayer.id != state.localPlayerId) &&
             !state.isLoading &&
             !localSubmitted &&
             localAlive;
@@ -87,6 +88,13 @@ class _VotingPageState extends State<VotingPage> {
                       const SizedBox(height: AppSpacing.gutterLg),
                       ...alivePlayers.map((player) {
                         final isSelected = player.id == _selectedTargetId;
+                        final isSelf =
+                            isOnline && player.id == state.localPlayerId;
+                        final canSelect =
+                            !state.isLoading &&
+                            !localSubmitted &&
+                            localAlive &&
+                            !isSelf;
 
                         return Padding(
                           padding: const EdgeInsets.only(
@@ -104,10 +112,7 @@ class _VotingPageState extends State<VotingPage> {
                             ),
                             child: InkWell(
                               borderRadius: AppRadii.mdRadius,
-                              onTap:
-                                  (state.isLoading ||
-                                      localSubmitted ||
-                                      !localAlive)
+                              onTap: !canSelect
                                   ? null
                                   : () {
                                       SfxService.instance.play(
@@ -117,65 +122,74 @@ class _VotingPageState extends State<VotingPage> {
                                         () => _selectedTargetId = player.id,
                                       );
                                     },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.gutterLg,
-                                  vertical: AppSpacing.gutterMd,
-                                ),
-                                child: Row(
-                                  children: [
-                                    PlayerAvatar(
-                                      name: player.name,
-                                      emoji: player.avatarEmoji,
-                                      backgroundColor: isSelected
-                                          ? AppColors.error
-                                          : (player.avatarColorValue != null
-                                                ? Color(
-                                                    player.avatarColorValue!,
-                                                  )
-                                                : AppColors.primaryContainer),
-                                      foregroundColor: isSelected
-                                          ? AppColors.onError
-                                          : AppColors.onPrimaryContainer,
-                                      size: 44,
-                                    ),
-                                    const SizedBox(width: AppSpacing.gutterMd),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            player.name,
-                                            style: theme.textTheme.titleMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                          ),
-                                          Text(
-                                            isSelected
-                                                ? 'Terpilih untuk eliminasi'
-                                                : 'Ketuk untuk pilih',
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                                  color: isSelected
-                                                      ? AppColors.error
-                                                      : AppColors
-                                                            .onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
+                              child: Opacity(
+                                opacity: isSelf ? 0.55 : 1.0,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.gutterLg,
+                                    vertical: AppSpacing.gutterMd,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      PlayerAvatar(
+                                        name: player.name,
+                                        emoji: player.avatarEmoji,
+                                        backgroundColor: isSelected
+                                            ? AppColors.error
+                                            : (player.avatarColorValue != null
+                                                  ? Color(
+                                                      player.avatarColorValue!,
+                                                    )
+                                                  : AppColors.primaryContainer),
+                                        foregroundColor: isSelected
+                                            ? AppColors.onError
+                                            : AppColors.onPrimaryContainer,
+                                        size: 44,
                                       ),
-                                    ),
-                                    Icon(
-                                      isSelected
-                                          ? Icons.check_circle
-                                          : Icons.radio_button_unchecked,
-                                      color: isSelected
-                                          ? AppColors.error
-                                          : AppColors.outline,
-                                    ),
-                                  ],
+                                      const SizedBox(width: AppSpacing.gutterMd),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              isSelf
+                                                  ? '${player.name} (Kamu)'
+                                                  : player.name,
+                                              style: theme.textTheme.titleMedium
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
+                                            Text(
+                                              isSelf
+                                                  ? 'Tidak bisa memilih diri sendiri'
+                                                  : isSelected
+                                                  ? 'Terpilih untuk eliminasi'
+                                                  : 'Ketuk untuk pilih',
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                    color: isSelected
+                                                        ? AppColors.error
+                                                        : AppColors
+                                                              .onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Icon(
+                                        isSelf
+                                            ? Icons.block_rounded
+                                            : isSelected
+                                            ? Icons.check_circle
+                                            : Icons.radio_button_unchecked,
+                                        color: isSelected
+                                            ? AppColors.error
+                                            : AppColors.outline,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
