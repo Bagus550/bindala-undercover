@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../domain/entities/leaderboard_entry.dart';
 import '../../domain/entities/player.dart';
 import '../../domain/entities/role_type.dart';
 import '../bloc/game_cubit.dart';
@@ -131,7 +132,9 @@ class _RoundReportPageState extends State<RoundReportPage>
                       border: Border.all(color: AppColors.outlineVariant),
                     ),
                     child: Text(
-                      'Ronde ${state.roundNumber}',
+                      state.totalRounds > 1
+                          ? 'Sesi ${state.completedMatches}/${state.totalRounds}'
+                          : 'Ronde ${state.roundNumber}',
                       style: theme.textTheme.labelLarge?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -201,6 +204,31 @@ class _RoundReportPageState extends State<RoundReportPage>
                           ],
                         ),
                       ),
+                      if (state.leaderboard.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.gutterXl),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              state.isSeriesComplete
+                                  ? 'Klasemen Akhir Sesi'
+                                  : 'Leaderboard Sesi',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '${state.completedMatches}/${state.totalRounds} ronde',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppColors.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.gutterSm),
+                        _LeaderboardCard(entries: state.leaderboard),
+                      ],
                       const SizedBox(height: AppSpacing.gutterXl),
                       Text(
                         'Ringkasan Kata & Role',
@@ -258,7 +286,9 @@ class _RoundReportPageState extends State<RoundReportPage>
                     label: Text(
                       (state.isOnline && !state.isHost)
                           ? 'Menunggu Host Memulai...'
-                          : 'Main Ronde Baru',
+                          : state.isSeriesComplete
+                          ? 'Mulai Sesi Baru'
+                          : 'Lanjut Ronde ${state.completedMatches + 1}/${state.totalRounds}',
                     ),
                   ),
                   secondaryButton: OutlinedButton(
@@ -359,6 +389,115 @@ class _EliminatedPlayerCard extends StatelessWidget {
               ),
             ),
             RoleBadge(role: player.role),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LeaderboardCard extends StatelessWidget {
+  final List<LeaderboardEntry> entries;
+
+  const _LeaderboardCard({required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.gutterLg,
+          vertical: AppSpacing.gutterSm,
+        ),
+        child: Column(
+          children: [
+            for (var i = 0; i < entries.length; i++) ...[
+              if (i > 0) const Divider(height: AppSpacing.gutterMd),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 26,
+                      child: Text(
+                        '#${i + 1}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: i == 0
+                              ? AppColors.primary
+                              : AppColors.onSurfaceVariant,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    PlayerAvatar(
+                      name: entries[i].playerName,
+                      emoji: entries[i].avatarEmoji,
+                      backgroundColor: entries[i].avatarColorValue != null
+                          ? Color(entries[i].avatarColorValue!)
+                          : AppColors.primary,
+                      foregroundColor: Colors.white,
+                      size: 32,
+                    ),
+                    const SizedBox(width: AppSpacing.gutterSm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entries[i].playerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            '${entries[i].wins} menang · ${entries[i].roundsPlayed} ronde',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppColors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (entries[i].lastRoundDelta > 0) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.1),
+                          borderRadius: AppRadii.fullRadius,
+                        ),
+                        child: Text(
+                          '+${entries[i].lastRoundDelta}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      '${entries[i].totalScore} pts',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: i == 0
+                            ? AppColors.primary
+                            : AppColors.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),

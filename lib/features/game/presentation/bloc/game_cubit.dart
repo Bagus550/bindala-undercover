@@ -11,6 +11,8 @@ import '../../../../core/config/server_config.dart';
 import '../../../../core/usecase/usecase.dart';
 import '../../data/datasources/game_settings_storage.dart';
 import '../../data/datasources/online_game_session.dart';
+import '../../domain/entities/chat_message.dart';
+import '../../domain/entities/leaderboard_entry.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
@@ -59,11 +61,13 @@ class GameCubit extends Cubit<GameState> {
   GameSessionTransport? _onlineTransport;
   bool _ownsOnlineTransport = false;
   bool _localRevealAckSent = false;
+  String? _recordedOnlineMatchKey;
 
   StreamSubscription<RoomSnapshotDto>? _snapshotSub;
   StreamSubscription<PrivatePlayerSecret>? _privateRoleSub;
   StreamSubscription<ConnectionStatus>? _connSub;
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<ChatMessage>? _chatSub;
 
   void bindOnlineSession(
     GameSessionTransport transport, {
@@ -75,6 +79,7 @@ class GameCubit extends Cubit<GameState> {
     _privateRoleSub?.cancel();
     _connSub?.cancel();
     _errorSub?.cancel();
+    _chatSub?.cancel();
 
     _onlineTransport = transport;
     _ownsOnlineTransport = ownsTransport;
@@ -101,6 +106,11 @@ class GameCubit extends Cubit<GameState> {
 
     _snapshotSub = transport.snapshots.listen((dto) {
       applyRoomSnapshot(dto, localPlayerId: localPlayerId);
+    });
+
+    _chatSub = transport.chatMessages.listen((msg) {
+      if (state.chatMessages.any((m) => m.id == msg.id)) return;
+      emit(state.copyWith(chatMessages: [...state.chatMessages, msg]));
     });
   }
 
@@ -267,6 +277,7 @@ class GameCubit extends Cubit<GameState> {
     await _disposeOnlineTransport();
     clearPrivateRole();
     _localRevealAckSent = false;
+    _recordedOnlineMatchKey = null;
     emit(
       GameState(
         phase: RoundPhase.lobby,
@@ -278,6 +289,7 @@ class GameCubit extends Cubit<GameState> {
         playerCount: state.playerCount,
         usedPairIds: state.usedPairIds,
         useTimer: state.useTimer,
+        totalRounds: state.totalRounds,
       ),
     );
   }
@@ -287,10 +299,12 @@ class GameCubit extends Cubit<GameState> {
     await _privateRoleSub?.cancel();
     await _connSub?.cancel();
     await _errorSub?.cancel();
+    await _chatSub?.cancel();
     _snapshotSub = null;
     _privateRoleSub = null;
     _connSub = null;
     _errorSub = null;
+    _chatSub = null;
     if (_ownsOnlineTransport && _onlineTransport != null) {
       await _onlineTransport!.dispose();
     }
@@ -378,6 +392,26 @@ class GameCubit extends Cubit<GameState> {
       for (final member in dto.players) member.id: member.isConnected,
     };
 
+    var nextLeaderboard = state.leaderboard;
+    var nextCompletedMatches = state.completedMatches;
+    final enteringGameOver =
+        dto.phase == RoundPhase.gameOver && state.phase != RoundPhase.gameOver;
+    if (enteringGameOver && dto.winner != null) {
+      final matchKey = '${normalizedRoom}_${dto.version}_${dto.roundNumber}';
+      if (_recordedOnlineMatchKey != matchKey) {
+        _recordedOnlineMatchKey = matchKey;
+        nextLeaderboard = LeaderboardEntry.applyRoundResult(
+          current: state.leaderboard,
+          players: mappedPlayers,
+          winner: dto.winner!,
+          usePlayerIdAsKey: true,
+        );
+        nextCompletedMatches = state.completedMatches + 1;
+      }
+    }
+
+    final shouldClearChat = dto.phase == RoundPhase.lobby || enteringReveal;
+
     emit(
       state.copyWith(
         phase: dto.phase,
@@ -410,6 +444,9 @@ class GameCubit extends Cubit<GameState> {
         clearWinner: dto.winner == null,
         phaseEndsAtEpochMs: dto.phaseEndsAtEpochMs,
         clearPhaseEndsAtEpochMs: dto.phaseEndsAtEpochMs == null,
+        completedMatches: nextCompletedMatches,
+        leaderboard: nextLeaderboard,
+        chatMessages: shouldClearChat ? const [] : state.chatMessages,
         isLoading: false,
         clearError: true,
       ),
@@ -442,6 +479,7 @@ class GameCubit extends Cubit<GameState> {
           mrWhiteCount: saved.mrWhiteCount,
           includeMrWhite: saved.mrWhiteCount > 0,
           useTimer: saved.useTimer,
+          totalRounds: saved.totalRounds,
           selectedCategory:
               (savedCategory != null && savedCategory.trim().isNotEmpty)
               ? savedCategory
@@ -462,6 +500,7 @@ class GameCubit extends Cubit<GameState> {
         mrWhiteCount: state.mrWhiteCount,
         useTimer: state.useTimer,
         selectedCategory: state.selectedCategory,
+        totalRounds: state.totalRounds,
       ),
     );
   }
@@ -486,6 +525,66 @@ class GameCubit extends Cubit<GameState> {
   void setUseTimer(bool value) {
     emit(state.copyWith(useTimer: value, clearError: true));
     _persistSettings();
+  }
+
+  void setTotalRounds(int count) {
+    emit(state.copyWith(totalRounds: count.clamp(1, 10), clearError: true));
+    _persistSettings();
+  }
+
+  void sendChatMessage(String text, {String? senderId}) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    Player? sender;
+    if (state.isOnline) {
+      sender = state.localPlayer;
+    } else if (senderId != null) {
+      for (final p in state.players) {
+        if (p.id == senderId) {
+          sender = p;
+          break;
+        }
+      }
+    }
+    sender ??= state.alivePlayers.isNotEmpty
+        ? state.alivePlayers.first
+        : (state.players.isNotEmpty ? state.players.first : null);
+    if (sender == null) return;
+
+    final message = ChatMessage(
+      id: '${DateTime.now().microsecondsSinceEpoch}_${state.chatMessages.length}',
+      senderId: sender.id,
+      senderName: sender.name,
+      text: trimmed,
+      timestamp: DateTime.now(),
+      senderAvatarEmoji: sender.avatarEmoji,
+      senderAvatarColorValue: sender.avatarColorValue,
+    );
+    emit(
+      state.copyWith(
+        chatMessages: [...state.chatMessages, message],
+        clearError: true,
+      ),
+    );
+
+    if (state.isOnline) {
+      final transport = _onlineTransport;
+      final roomCode = state.roomCode;
+      if (transport != null && roomCode != null) {
+        transport
+            .sendChatMessage(
+              roomCode: roomCode,
+              text: trimmed,
+              clientMessageId: message.id,
+            )
+            .catchError((Object e) {
+              emit(
+                state.copyWith(errorMessage: 'Gagal mengirim pesan: $e'),
+              );
+            });
+      }
+    }
   }
 
   void toggleIncludeMrWhite(bool value) {
@@ -552,6 +651,7 @@ class GameCubit extends Cubit<GameState> {
   Future<void> startGame(
     List<String> playerNames, {
     List<PlayerProfileInput>? playerProfiles,
+    bool preserveSeries = false,
   }) async {
     emit(state.copyWith(isLoading: true, clearError: true));
 
@@ -585,6 +685,9 @@ class GameCubit extends Cubit<GameState> {
             revealIndex: 0,
             isCurrentRoleRevealed: false,
             votes: const {},
+            completedMatches: preserveSeries ? state.completedMatches : 0,
+            leaderboard: preserveSeries ? state.leaderboard : const [],
+            chatMessages: const [],
             clearLastVoteResult: true,
             clearLastEliminatedPlayer: true,
             clearPendingMrWhite: true,
@@ -796,7 +899,20 @@ class GameCubit extends Cubit<GameState> {
     }
 
     if (state.winner != null) {
-      emit(state.copyWith(phase: RoundPhase.gameOver, clearError: true));
+      final updatedLeaderboard = LeaderboardEntry.applyRoundResult(
+        current: state.leaderboard,
+        players: state.players,
+        winner: state.winner!,
+        usePlayerIdAsKey: false,
+      );
+      emit(
+        state.copyWith(
+          phase: RoundPhase.gameOver,
+          completedMatches: state.completedMatches + 1,
+          leaderboard: updatedLeaderboard,
+          clearError: true,
+        ),
+      );
       return;
     }
 
@@ -855,10 +971,19 @@ class GameCubit extends Cubit<GameState> {
         emit(state.copyWith(isLoading: false, errorMessage: failure.message));
       case Success(:final data):
         if (data.isCorrect || data.winner != null) {
+          final resolvedWinner = data.winner ?? RoleType.mrWhite;
+          final updatedLeaderboard = LeaderboardEntry.applyRoundResult(
+            current: state.leaderboard,
+            players: state.players,
+            winner: resolvedWinner,
+            usePlayerIdAsKey: false,
+          );
           emit(
             state.copyWith(
               phase: RoundPhase.gameOver,
-              winner: data.winner ?? RoleType.mrWhite,
+              winner: resolvedWinner,
+              completedMatches: state.completedMatches + 1,
+              leaderboard: updatedLeaderboard,
               clearPendingMrWhite: true,
               isLoading: false,
             ),
@@ -921,6 +1046,7 @@ class GameCubit extends Cubit<GameState> {
     await startGame(
       profiles.map((p) => p.name).toList(),
       playerProfiles: profiles,
+      preserveSeries: !state.isSeriesComplete,
     );
   }
 
@@ -940,6 +1066,7 @@ class GameCubit extends Cubit<GameState> {
         playerCount: state.playerCount,
         usedPairIds: state.usedPairIds,
         useTimer: state.useTimer,
+        totalRounds: state.totalRounds,
       ),
     );
   }

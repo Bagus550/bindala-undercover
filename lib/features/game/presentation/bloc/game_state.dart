@@ -1,5 +1,7 @@
 import 'package:bindala_undercover/features/game/domain/entities/player_session_models.dart';
 
+import '../../domain/entities/chat_message.dart';
+import '../../domain/entities/leaderboard_entry.dart';
 import '../../domain/entities/player.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
@@ -35,6 +37,10 @@ class GameState {
   final ConnectionStatus connectionStatus;
   final int? phaseEndsAtEpochMs;
   final Map<String, bool> playerConnectedById;
+  final int totalRounds;
+  final int completedMatches;
+  final List<LeaderboardEntry> leaderboard;
+  final List<ChatMessage> chatMessages;
 
   const GameState({
     this.phase = RoundPhase.lobby,
@@ -65,7 +71,15 @@ class GameState {
     this.connectionStatus = ConnectionStatus.disconnected,
     this.phaseEndsAtEpochMs,
     this.playerConnectedById = const {},
+    this.totalRounds = 3,
+    this.completedMatches = 0,
+    this.leaderboard = const [],
+    this.chatMessages = const [],
   });
+
+  bool get isSeriesComplete => completedMatches >= totalRounds;
+
+  int get currentMatchNumber => (completedMatches + 1).clamp(1, totalRounds);
 
   bool get isOnline => roomCode != null && roomCode!.isNotEmpty;
 
@@ -134,6 +148,10 @@ class GameState {
     int? phaseEndsAtEpochMs,
     bool clearPhaseEndsAtEpochMs = false,
     Map<String, bool>? playerConnectedById,
+    int? totalRounds,
+    int? completedMatches,
+    List<LeaderboardEntry>? leaderboard,
+    List<ChatMessage>? chatMessages,
   }) {
     return GameState(
       phase: phase ?? this.phase,
@@ -177,6 +195,10 @@ class GameState {
           ? null
           : (phaseEndsAtEpochMs ?? this.phaseEndsAtEpochMs),
       playerConnectedById: playerConnectedById ?? this.playerConnectedById,
+      totalRounds: totalRounds ?? this.totalRounds,
+      completedMatches: completedMatches ?? this.completedMatches,
+      leaderboard: leaderboard ?? this.leaderboard,
+      chatMessages: chatMessages ?? this.chatMessages,
     );
   }
 }

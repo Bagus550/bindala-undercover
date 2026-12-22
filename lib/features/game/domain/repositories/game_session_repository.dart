@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../domain/entities/chat_message.dart';
 import '../../domain/entities/player_session_models.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
@@ -69,6 +70,7 @@ abstract class GameSessionTransport {
   Stream<PrivatePlayerSecret> get privateRoles;
   Stream<ConnectionStatus> get connectionStatus;
   Stream<String> get errors;
+  Stream<ChatMessage> get chatMessages;
 
   Future<ReconnectCredential> createRoom({
     required String playerName,
@@ -95,6 +97,11 @@ abstract class GameSessionTransport {
   Future<void> submitMrWhiteGuess({
     required String roomCode,
     required String guess,
+  });
+  Future<void> sendChatMessage({
+    required String roomCode,
+    required String text,
+    String? clientMessageId,
   });
   Future<void> rematch(String roomCode);
   Future<void> leaveRoom(String roomCode);

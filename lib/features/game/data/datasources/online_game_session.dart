@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../../domain/entities/chat_message.dart';
 import '../../domain/entities/player_session_models.dart';
 import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
@@ -60,6 +61,7 @@ class OnlineGameSession implements GameSessionTransport {
   final _privateRoles = StreamController<PrivatePlayerSecret>.broadcast();
   final _connectionStatus = StreamController<ConnectionStatus>.broadcast();
   final _errors = StreamController<String>.broadcast();
+  final _chatMessages = StreamController<ChatMessage>.broadcast();
 
   io.Socket? _socket;
   int _lastAppliedVersion = -1;
@@ -79,6 +81,9 @@ class OnlineGameSession implements GameSessionTransport {
 
   @override
   Stream<String> get errors => _errors.stream;
+
+  @override
+  Stream<ChatMessage> get chatMessages => _chatMessages.stream;
 
   Future<io.Socket> _ensureSocket() async {
     if (_socket != null) {
@@ -149,6 +154,31 @@ class OnlineGameSession implements GameSessionTransport {
       if (data is Map && data['message'] != null) {
         _errors.add(data['message'].toString());
       }
+    });
+
+    socket.on('chat_message', (data) {
+      if (data is! Map) return;
+      final map = Map<String, dynamic>.from(data);
+      final text = map['text']?.toString().trim() ?? '';
+      if (text.isEmpty) return;
+      final rawTs = map['timestamp'];
+      final timestamp = switch (rawTs) {
+        int ms => DateTime.fromMillisecondsSinceEpoch(ms),
+        num n => DateTime.fromMillisecondsSinceEpoch(n.toInt()),
+        String s => DateTime.tryParse(s) ?? DateTime.now(),
+        _ => DateTime.now(),
+      };
+      _chatMessages.add(
+        ChatMessage(
+          id: (map['id'] ?? map['clientMessageId'] ?? '${timestamp.microsecondsSinceEpoch}').toString(),
+          senderId: (map['senderId'] ?? '').toString(),
+          senderName: (map['senderName'] ?? 'Pemain').toString(),
+          text: text,
+          timestamp: timestamp,
+          senderAvatarEmoji: map['avatarEmoji'] as String?,
+          senderAvatarColorValue: (map['avatarColorValue'] as num?)?.toInt(),
+        ),
+      );
     });
 
     _socket = socket;
@@ -289,6 +319,20 @@ class OnlineGameSession implements GameSessionTransport {
   }
 
   @override
+  Future<void> sendChatMessage({
+    required String roomCode,
+    required String text,
+    String? clientMessageId,
+  }) async {
+    final socket = await _ensureSocket();
+    socket.emit('send_chat_message', {
+      'roomCode': roomCode.toUpperCase(),
+      'text': text,
+      if (clientMessageId != null) 'clientMessageId': clientMessageId,
+    });
+  }
+
+  @override
   Future<void> rematch(String roomCode) async {
     final socket = await _ensureSocket();
     socket.emit('rematch', {'roomCode': roomCode.toUpperCase()});
@@ -312,6 +356,7 @@ class OnlineGameSession implements GameSessionTransport {
     await _privateRoles.close();
     await _connectionStatus.close();
     await _errors.close();
+    await _chatMessages.close();
   }
 
   RoomSnapshotDto _parseSnapshot(Map<String, dynamic> json) {
