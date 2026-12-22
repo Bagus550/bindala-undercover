@@ -799,6 +799,12 @@ class GameCubit extends Cubit<GameState> {
   }
 
   void castVote({required String voterId, required String targetId}) {
+    if (voterId == targetId) {
+      emit(
+        state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'),
+      );
+      return;
+    }
     final nextVotes = {...state.votes, voterId: targetId};
     emit(state.copyWith(votes: nextVotes, clearError: true));
   }
@@ -817,6 +823,12 @@ class GameCubit extends Cubit<GameState> {
 
   Future<void> eliminatePlayerDirectly(String targetPlayerId) async {
     if (state.isOnline) {
+      if (targetPlayerId == state.localPlayerId) {
+        emit(
+          state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'),
+        );
+        return;
+      }
       final transport = _onlineTransport;
       final roomCode = state.roomCode;
       if (transport == null || roomCode == null) return;
@@ -915,6 +927,20 @@ class GameCubit extends Cubit<GameState> {
     }
   }
 
+  Player? _findFinalShowdownMrWhite(List<Player> players) {
+    final alive = players.where((p) => p.isAlive).toList();
+    if (alive.length != 2) return null;
+    final civilians = alive.where((p) => p.role == RoleType.civilian).toList();
+    final mrWhites = alive.where((p) => p.role == RoleType.mrWhite).toList();
+    final undercovers = alive
+        .where((p) => p.role == RoleType.undercover)
+        .toList();
+    if (civilians.length == 1 && mrWhites.length == 1 && undercovers.isEmpty) {
+      return mrWhites.first;
+    }
+    return null;
+  }
+
   void completeEliminationReveal() {
     if (state.phase != RoundPhase.eliminationReveal) return;
 
@@ -935,6 +961,18 @@ class GameCubit extends Cubit<GameState> {
           phase: RoundPhase.gameOver,
           completedMatches: state.completedMatches + 1,
           leaderboard: updatedLeaderboard,
+          clearError: true,
+        ),
+      );
+      return;
+    }
+
+    final showdownMrWhite = _findFinalShowdownMrWhite(state.players);
+    if (showdownMrWhite != null) {
+      emit(
+        state.copyWith(
+          phase: RoundPhase.mrWhiteGuess,
+          pendingMrWhitePlayerId: showdownMrWhite.id,
           clearError: true,
         ),
       );
@@ -995,8 +1033,11 @@ class GameCubit extends Cubit<GameState> {
       case FailureResult(:final failure):
         emit(state.copyWith(isLoading: false, errorMessage: failure.message));
       case Success(:final data):
-        if (data.isCorrect || data.winner != null) {
-          final resolvedWinner = data.winner ?? RoleType.mrWhite;
+        final isFinalShowdown = _findFinalShowdownMrWhite(state.players) != null;
+        if (data.isCorrect || data.winner != null || isFinalShowdown) {
+          final resolvedWinner = data.isCorrect
+              ? RoleType.mrWhite
+              : (data.winner ?? RoleType.civilian);
           final updatedLeaderboard = LeaderboardEntry.applyRoundResult(
             current: state.leaderboard,
             players: state.players,
