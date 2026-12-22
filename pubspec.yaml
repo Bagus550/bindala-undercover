@@ -105,6 +105,6 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/icons/icons.png"
+  image_path: "assets/icons/icons-beta.png"
   adaptive_icon_background: "#FFFFFF" # sesuaikan warna tema Undercover
   adaptive_icon_foreground: "assets/icons/icons.png"
