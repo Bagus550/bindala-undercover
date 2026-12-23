@@ -28,6 +28,7 @@ class GameState {
   final RoleType? winner;
   final bool isLoading;
   final String? errorMessage;
+  final String? noticeMessage;
   final bool useTimer;
   final List<String> availableCategories;
   final String? roomCode;
@@ -67,6 +68,7 @@ class GameState {
     this.winner,
     this.isLoading = false,
     this.errorMessage,
+    this.noticeMessage,
     this.useTimer = true,
     this.availableCategories = const [],
     this.roomCode,
@@ -148,6 +150,8 @@ class GameState {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    String? noticeMessage,
+    bool clearNotice = false,
     bool? useTimer,
     List<String>? availableCategories,
     String? roomCode,
@@ -202,6 +206,7 @@ class GameState {
       winner: clearWinner ? null : (winner ?? this.winner),
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      noticeMessage: clearNotice ? null : (noticeMessage ?? this.noticeMessage),
       useTimer: useTimer ?? this.useTimer,
       availableCategories: availableCategories ?? this.availableCategories,
       roomCode: clearRoomCode ? null : (roomCode ?? this.roomCode),

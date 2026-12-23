@@ -85,6 +85,10 @@ class GameCubit extends Cubit<GameState> {
   StreamSubscription<String>? _errorSub;
   StreamSubscription<ChatMessage>? _chatSub;
 
+  void clearNoticeMessage() {
+    emit(state.copyWith(clearNotice: true));
+  }
+
   void bindOnlineSession(
     GameSessionTransport transport, {
     required String localPlayerId,
@@ -592,6 +596,14 @@ class GameCubit extends Cubit<GameState> {
 
     final shouldClearChat = dto.phase == RoundPhase.lobby || enteringReveal;
 
+    final aliveIds = {
+      for (final member in dto.players)
+        if (member.isAlive) member.id,
+    };
+    final filteredReadyIds = dto.votingReadyPlayerIds
+        .where(aliveIds.contains)
+        .toSet();
+
     emit(
       state.copyWith(
         phase: dto.phase,
@@ -602,7 +614,7 @@ class GameCubit extends Cubit<GameState> {
         localPlayerId: localPlayerId,
         hostId: dto.hostId,
         submittedVoterIds: dto.submittedVoterIds,
-        votingReadyPlayerIds: dto.votingReadyPlayerIds,
+        votingReadyPlayerIds: filteredReadyIds,
         playerConnectedById: connectedMap,
         playerCount: dto.settings.playerCount,
         undercoverCount: dto.settings.undercoverCount,
@@ -733,7 +745,9 @@ class GameCubit extends Cubit<GameState> {
         state.currentSpeakerId != null &&
         state.currentSpeakerId != sender.id) {
       emit(
-        state.copyWith(errorMessage: 'Bukan giliran kamu untuk mengirim pesan.'),
+        state.copyWith(
+          errorMessage: 'Bukan giliran kamu untuk mengirim pesan.',
+        ),
       );
       return;
     }
@@ -764,9 +778,7 @@ class GameCubit extends Cubit<GameState> {
             clientMessageId: message.id,
           )
           .catchError((Object e) {
-            emit(
-              state.copyWith(errorMessage: 'Gagal mengirim pesan: $e'),
-            );
+            emit(state.copyWith(errorMessage: 'Gagal mengirim pesan: $e'));
           });
     }
   }
@@ -953,9 +965,7 @@ class GameCubit extends Cubit<GameState> {
 
   void castVote({required String voterId, required String targetId}) {
     if (voterId == targetId) {
-      emit(
-        state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'),
-      );
+      emit(state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'));
       return;
     }
     final nextVotes = {...state.votes, voterId: targetId};
@@ -977,9 +987,7 @@ class GameCubit extends Cubit<GameState> {
   Future<void> eliminatePlayerDirectly(String targetPlayerId) async {
     if (state.isOnline) {
       if (targetPlayerId == state.localPlayerId) {
-        emit(
-          state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'),
-        );
+        emit(state.copyWith(errorMessage: 'Tidak bisa memilih diri sendiri.'));
         return;
       }
       final transport = _onlineTransport;
@@ -1186,7 +1194,8 @@ class GameCubit extends Cubit<GameState> {
       case FailureResult(:final failure):
         emit(state.copyWith(isLoading: false, errorMessage: failure.message));
       case Success(:final data):
-        final isFinalShowdown = _findFinalShowdownMrWhite(state.players) != null;
+        final isFinalShowdown =
+            _findFinalShowdownMrWhite(state.players) != null;
         if (data.isCorrect || data.winner != null || isFinalShowdown) {
           final resolvedWinner = data.isCorrect
               ? RoleType.mrWhite

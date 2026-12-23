@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bindala_undercover/core/services/sfx_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -21,6 +23,28 @@ class VotingPage extends StatefulWidget {
 
 class _VotingPageState extends State<VotingPage> {
   String? _selectedTargetId;
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  int? _remainingSeconds(GameState state) {
+    final endsAt = state.phaseEndsAtEpochMs;
+    if (!state.useTimer || endsAt == null) return null;
+    final diffMs = endsAt - DateTime.now().millisecondsSinceEpoch;
+    return (diffMs / 1000).ceil().clamp(0, 999);
+  }
 
   Future<void> _confirmBack(BuildContext context, GameCubit cubit) async {
     if (!cubit.state.isOnline) {
@@ -65,8 +89,8 @@ class _VotingPageState extends State<VotingPage> {
         final alivePlayers = state.alivePlayers;
         final isOnline = state.isOnline;
         final localSubmitted = state.hasLocalPlayerSubmittedVote;
-        final localAlive =
-            !isOnline || (state.localPlayer?.isAlive ?? true);
+        final localAlive = !isOnline || (state.localPlayer?.isAlive ?? true);
+        final remaining = _remainingSeconds(state);
 
         Player? selectedPlayer;
         for (final player in alivePlayers) {
@@ -92,14 +116,31 @@ class _VotingPageState extends State<VotingPage> {
                   eyebrow: 'Ronde ${state.roundNumber}',
                   eyebrowColor: AppColors.error,
                   title: 'Voting Eliminasi',
-                  trailing: Text(
-                    isOnline
-                        ? '${state.submittedVoterIds.length}/${alivePlayers.length} Vote'
-                        : '${alivePlayers.length} Aktif',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: AppColors.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (remaining != null) ...[
+                        Text(
+                          '${remaining}d',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: remaining <= 10
+                                ? AppColors.error
+                                : AppColors.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.gutterSm),
+                      ],
+                      Text(
+                        isOnline
+                            ? '${state.submittedVoterIds.length}/${alivePlayers.length} Vote'
+                            : '${alivePlayers.length} Aktif',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: AppColors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Expanded(
@@ -179,7 +220,9 @@ class _VotingPageState extends State<VotingPage> {
                                             : AppColors.onPrimaryContainer,
                                         size: 44,
                                       ),
-                                      const SizedBox(width: AppSpacing.gutterMd),
+                                      const SizedBox(
+                                        width: AppSpacing.gutterMd,
+                                      ),
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment:
