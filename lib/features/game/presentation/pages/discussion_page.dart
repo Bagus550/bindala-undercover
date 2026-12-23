@@ -65,7 +65,6 @@ class _DiscussionPageState extends State<DiscussionPage>
   String? _mentionQuery;
   int _mentionStartIndex = -1;
   String? _lastTurnSpeakerId;
-  int? _lastTurnEndsAtEpochMs;
 
   @override
   void initState() {
@@ -76,7 +75,6 @@ class _DiscussionPageState extends State<DiscussionPage>
     _lastMessageCount = state.chatMessages.length;
     _turnRemainingSeconds = _computeTurnRemaining(state);
     _lastTurnSpeakerId = state.currentSpeakerId;
-    _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
     if (state.phase == RoundPhase.discussion) {
       _startClock(reset: true, notify: false);
       _startTipTimer();
@@ -93,7 +91,6 @@ class _DiscussionPageState extends State<DiscussionPage>
         state.phase != RoundPhase.discussion ||
         state.turnsComplete) {
       _lastTurnSpeakerId = state.currentSpeakerId;
-      _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
       return;
     }
 
@@ -101,12 +98,9 @@ class _DiscussionPageState extends State<DiscussionPage>
         (state.localPlayer?.isAlive ?? false) &&
         state.currentSpeakerId != null &&
         state.currentSpeakerId == state.localPlayerId;
-    final turnChanged =
-        state.currentSpeakerId != _lastTurnSpeakerId ||
-        state.turnEndsAtEpochMs != _lastTurnEndsAtEpochMs;
+    final turnChanged = state.currentSpeakerId != _lastTurnSpeakerId;
 
     _lastTurnSpeakerId = state.currentSpeakerId;
-    _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
 
     if (isMyTurn && (forceCheck || turnChanged)) {
       HapticFeedback.heavyImpact();
@@ -157,7 +151,9 @@ class _DiscussionPageState extends State<DiscussionPage>
   }
 
   int _computeTurnRemaining(GameState state) {
-    if (!state.isOnline || state.turnsComplete || state.turnEndsAtEpochMs == null) {
+    if (!state.isOnline ||
+        state.turnsComplete ||
+        state.turnEndsAtEpochMs == null) {
       return 0;
     }
     final remainingMs =
@@ -198,8 +194,9 @@ class _DiscussionPageState extends State<DiscussionPage>
 
   void _stopClock({bool notify = true}) {
     if (_isRunning && _segmentStartedAt != null) {
-      _elapsedBeforeSegmentMs +=
-          DateTime.now().difference(_segmentStartedAt!).inMilliseconds;
+      _elapsedBeforeSegmentMs += DateTime.now()
+          .difference(_segmentStartedAt!)
+          .inMilliseconds;
     }
     _clockTimer?.cancel();
     _clockTimer = null;
@@ -449,9 +446,7 @@ class _DiscussionPageState extends State<DiscussionPage>
       return;
     }
 
-    if (state.isOnline &&
-        state.useTimer &&
-        state.phaseEndsAtEpochMs != null) {
+    if (state.isOnline && state.useTimer && state.phaseEndsAtEpochMs != null) {
       final remainingMs =
           state.phaseEndsAtEpochMs! - DateTime.now().millisecondsSinceEpoch;
       if (!_isRunning && remainingMs > 0) {
@@ -542,9 +537,7 @@ class _DiscussionPageState extends State<DiscussionPage>
       decoration: BoxDecoration(
         color: AppColors.tertiary.withValues(alpha: 0.1),
         border: Border(
-          bottom: BorderSide(
-            color: AppColors.tertiary.withValues(alpha: 0.28),
-          ),
+          bottom: BorderSide(color: AppColors.tertiary.withValues(alpha: 0.28)),
         ),
       ),
       child: Row(
@@ -993,6 +986,13 @@ class _DiscussionPageState extends State<DiscussionPage>
           );
         }
 
+        final headerPlayers = alivePlayers
+            .where((p) => state.isPlayerConnected(p.id))
+            .toList();
+        final displayPlayers = headerPlayers.isNotEmpty
+            ? headerPlayers
+            : alivePlayers;
+
         // Mode Online: chat bertema game dengan giliran bicara + timer per giliran.
         final localPlayer = state.localPlayer;
         final isLocalAlive = localPlayer?.isAlive ?? true;
@@ -1003,9 +1003,9 @@ class _DiscussionPageState extends State<DiscussionPage>
                   .firstOrNull;
         final isMyTurn =
             isLocalAlive &&
-            (state.turnsComplete ||
-                state.currentSpeakerId == null ||
-                state.currentSpeakerId == state.localPlayerId);
+            state.currentSpeakerId != null &&
+            state.currentSpeakerId == state.localPlayerId;
+
         final activeSenderId = state.localPlayerId;
         final activeSenderName = alivePlayers
             .where((p) => p.id == activeSenderId)
@@ -1014,7 +1014,7 @@ class _DiscussionPageState extends State<DiscussionPage>
         final allPlayerNames = state.players.map((p) => p.name).toList();
         final mentionSuggestions = (_mentionQuery == null || !isMyTurn)
             ? const <Player>[]
-            : alivePlayers.where((p) {
+            : displayPlayers.where((p) {
                 if (p.id == activeSenderId) return false;
                 return p.name.toLowerCase().contains(
                   _mentionQuery!.toLowerCase(),
@@ -1064,7 +1064,7 @@ class _DiscussionPageState extends State<DiscussionPage>
                               ),
                             ),
                             Text(
-                              alivePlayers.map((p) => p.name).join(', '),
+                              displayPlayers.map((p) => p.name).join(', '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall?.copyWith(
@@ -1125,9 +1125,7 @@ class _DiscussionPageState extends State<DiscussionPage>
                         ? aliveConnectedCount
                         : alivePlayers.length;
                     final readyCount = alivePlayers
-                        .where(
-                          (p) => state.votingReadyPlayerIds.contains(p.id),
-                        )
+                        .where((p) => state.votingReadyPlayerIds.contains(p.id))
                         .length;
                     final hasPressedVoting = state.hasLocalPlayerPressedVoting;
                     final canPressVoting =
@@ -1294,32 +1292,6 @@ class _DiscussionPageState extends State<DiscussionPage>
                                 FontFeature.tabularFigures(),
                               ],
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else if (state.turnsComplete)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.gutterLg,
-                      vertical: 6,
-                    ),
-                    color: AppColors.surfaceContainerLowest,
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.chat_bubble_outline_rounded,
-                          size: 15,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Semua giliran selesai · Diskusi bebas terbuka',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
@@ -1665,16 +1637,17 @@ class _ChatBubble extends StatelessWidget {
     TextStyle baseStyle,
     TextStyle mentionStyle,
   ) {
-    final sortedNames = playerNames
-        .where((n) => n.trim().isNotEmpty)
-        .toList()
+    final sortedNames = playerNames.where((n) => n.trim().isNotEmpty).toList()
       ..sort((a, b) => b.length.compareTo(a.length));
     if (sortedNames.isEmpty) {
       return [TextSpan(text: message.text, style: baseStyle)];
     }
 
     final escaped = sortedNames.map(RegExp.escape).join('|');
-    final regex = RegExp('@($escaped)(?=\\s|\$|[.,!?;:])', caseSensitive: false);
+    final regex = RegExp(
+      '@($escaped)(?=\\s|\$|[.,!?;:])',
+      caseSensitive: false,
+    );
     final spans = <InlineSpan>[];
     var lastEnd = 0;
 
@@ -1739,8 +1712,9 @@ class _ChatBubble extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(top: isFirstInGroup ? 10 : 3, bottom: 2),
       child: Row(
-        mainAxisAlignment:
-            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isMe
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isMe) ...[
@@ -1794,9 +1768,7 @@ class _ChatBubble extends StatelessWidget {
                         ),
                       ),
                     Wrap(
-                      alignment: isMe
-                          ? WrapAlignment.end
-                          : WrapAlignment.start,
+                      alignment: isMe ? WrapAlignment.end : WrapAlignment.start,
                       crossAxisAlignment: WrapCrossAlignment.end,
                       spacing: 8,
                       children: [
@@ -1813,9 +1785,7 @@ class _ChatBubble extends StatelessWidget {
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: timeColor,
                             fontSize: 10,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ],
