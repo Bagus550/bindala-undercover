@@ -41,7 +41,8 @@ class _VotingPageState extends State<VotingPage> {
 
   int? _remainingSeconds(GameState state) {
     final endsAt = state.phaseEndsAtEpochMs;
-    if (!state.useTimer || endsAt == null) return null;
+    if (endsAt == null) return null;
+    if (!state.isOnline && !state.useTimer) return null;
     final diffMs = endsAt - DateTime.now().millisecondsSinceEpoch;
     return (diffMs / 1000).ceil().clamp(0, 999);
   }
@@ -91,6 +92,9 @@ class _VotingPageState extends State<VotingPage> {
         final localSubmitted = state.hasLocalPlayerSubmittedVote;
         final localAlive = !isOnline || (state.localPlayer?.isAlive ?? true);
         final remaining = _remainingSeconds(state);
+        assert(() {
+          return true;
+        }());
 
         Player? selectedPlayer;
         for (final player in alivePlayers) {

@@ -106,16 +106,6 @@ class _DiscussionPageState extends State<DiscussionPage>
       HapticFeedback.heavyImpact();
       HapticFeedback.vibrate();
       SfxService.instance.play(SfxCue.subtleTick);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(
-              duration: Duration(seconds: 3),
-              content: Text('Giliranmu! Segera berikan 1 petunjuk.'),
-            ),
-          );
-      }
     }
   }
 

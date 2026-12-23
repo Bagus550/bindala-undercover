@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bindala_undercover/features/game/domain/entities/leaderboard_entry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
@@ -79,6 +80,8 @@ class OnlineGameSession implements GameSessionTransport {
   final _connectionStatus = StreamController<ConnectionStatus>.broadcast();
   final _errors = StreamController<String>.broadcast();
   final _chatMessages = StreamController<ChatMessage>.broadcast();
+  final _notices = StreamController<String>.broadcast();
+  Stream<String> get roomNotices => _notices.stream;
 
   io.Socket? _socket;
   int _lastAppliedVersion = -1;
@@ -128,6 +131,14 @@ class OnlineGameSession implements GameSessionTransport {
           .setReconnectionDelay(1000)
           .build(),
     );
+
+    socket.on('room_notice', (data) {
+      if (_disposed || data is! Map) return;
+      final msg = data['message']?.toString().trim();
+      if (msg != null && msg.isNotEmpty) {
+        _safeAdd(_notices, msg);
+      }
+    });
 
     socket.onConnect((_) async {
       if (_disposed) return;
@@ -315,7 +326,8 @@ class OnlineGameSession implements GameSessionTransport {
             if (!completer.isCompleted) completer.complete();
           });
         } else {
-          final msg = (res is Map ? res['message'] : null) ??
+          final msg =
+              (res is Map ? res['message'] : null) ??
               'Gagal bergabung kembali ke room.';
           if (!completer.isCompleted) {
             completer.completeError(StateError(msg.toString()));
@@ -445,6 +457,7 @@ class OnlineGameSession implements GameSessionTransport {
     if (!_connectionStatus.isClosed) await _connectionStatus.close();
     if (!_errors.isClosed) await _errors.close();
     if (!_chatMessages.isClosed) await _chatMessages.close();
+    if (!_notices.isClosed) await _notices.close();
   }
 
   RoomSnapshotDto _parseSnapshot(Map<String, dynamic> json) {
@@ -548,7 +561,26 @@ class OnlineGameSession implements GameSessionTransport {
       turnEndsAtEpochMs: (json['turnEndsAtEpochMs'] as num?)?.toInt(),
       turnsComplete: json['turnsComplete'] as bool? ?? false,
       turnOrder: turnOrder,
+      completedMatches: (json['completedMatches'] as num?)?.toInt() ?? 0,
+      leaderboard: _parseLeaderboard(json['leaderboard']),
     );
+  }
+
+  List<LeaderboardEntry> _parseLeaderboard(Object? raw) {
+    if (raw is! List) return const [];
+    return raw.whereType().map((item) {
+      final m = Map<String, dynamic>.from(item);
+      return LeaderboardEntry(
+        playerKey: (m['playerKey'] ?? m['playerId'] ?? '').toString(),
+        playerName: (m['playerName'] ?? m['name'] ?? 'Pemain').toString(),
+        avatarEmoji: m['avatarEmoji'] as String?,
+        avatarColorValue: (m['avatarColorValue'] as num?)?.toInt(),
+        totalScore: (m['totalScore'] as num?)?.toInt() ?? 0,
+        wins: (m['wins'] as num?)?.toInt() ?? 0,
+        roundsPlayed: (m['roundsPlayed'] as num?)?.toInt() ?? 0,
+        lastRoundDelta: (m['lastRoundDelta'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
   }
 
   RoleType? _parseRole(String? value) {

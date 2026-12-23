@@ -84,6 +84,7 @@ class GameCubit extends Cubit<GameState> {
   StreamSubscription<ConnectionStatus>? _connSub;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<ChatMessage>? _chatSub;
+  StreamSubscription<String>? _noticeSub;
 
   void clearNoticeMessage() {
     emit(state.copyWith(clearNotice: true));
@@ -100,6 +101,15 @@ class GameCubit extends Cubit<GameState> {
     _connSub?.cancel();
     _errorSub?.cancel();
     _chatSub?.cancel();
+    _noticeSub?.cancel();
+
+    if (transport case OnlineGameSession online) {
+      _noticeSub = online.roomNotices.listen((message) {
+        final trimmed = message.trim();
+        if (trimmed.isEmpty) return;
+        emit(state.copyWith(noticeMessage: trimmed));
+      });
+    }
 
     _onlineTransport = transport;
     _ownsOnlineTransport = ownsTransport;
@@ -487,11 +497,13 @@ class GameCubit extends Cubit<GameState> {
     await _connSub?.cancel();
     await _errorSub?.cancel();
     await _chatSub?.cancel();
+    await _noticeSub?.cancel();
     _snapshotSub = null;
     _privateRoleSub = null;
     _connSub = null;
     _errorSub = null;
     _chatSub = null;
+    _noticeSub = null;
     if (_ownsOnlineTransport && _onlineTransport != null) {
       await _onlineTransport!.dispose();
     }

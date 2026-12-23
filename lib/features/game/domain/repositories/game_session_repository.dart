@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:bindala_undercover/features/game/domain/entities/leaderboard_entry.dart';
+
 import '../../domain/entities/chat_message.dart';
 import '../../domain/entities/player_session_models.dart';
 import '../../domain/entities/role_type.dart';
@@ -14,6 +16,8 @@ class RoomSettingsPayload {
   final String category;
   final bool useTimer;
   final int totalRounds;
+  final int completedMatches;
+  final List<LeaderboardEntry> leaderboard;
 
   const RoomSettingsPayload({
     required this.playerCount,
@@ -22,6 +26,8 @@ class RoomSettingsPayload {
     required this.category,
     required this.useTimer,
     this.totalRounds = 3,
+    this.completedMatches = 0,
+    this.leaderboard = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -56,6 +62,8 @@ class RoomSnapshotDto {
   final int? turnEndsAtEpochMs;
   final bool turnsComplete;
   final List<String> turnOrder;
+  final int completedMatches;
+  final List<LeaderboardEntry> leaderboard;
 
   const RoomSnapshotDto({
     required this.roomCode,
@@ -78,6 +86,8 @@ class RoomSnapshotDto {
     this.turnEndsAtEpochMs,
     this.turnsComplete = false,
     this.turnOrder = const [],
+    this.completedMatches = 0,
+    this.leaderboard = const [],
   });
 }
 
