@@ -602,6 +602,7 @@ class GameCubit extends Cubit<GameState> {
         localPlayerId: localPlayerId,
         hostId: dto.hostId,
         submittedVoterIds: dto.submittedVoterIds,
+        votingReadyPlayerIds: dto.votingReadyPlayerIds,
         playerConnectedById: connectedMap,
         playerCount: dto.settings.playerCount,
         undercoverCount: dto.settings.undercoverCount,
@@ -934,12 +935,6 @@ class GameCubit extends Cubit<GameState> {
       final transport = _onlineTransport;
       final roomCode = state.roomCode;
       if (transport == null || roomCode == null) return;
-      if (!state.isHost) {
-        emit(
-          state.copyWith(errorMessage: 'Hanya host yang bisa memulai voting.'),
-        );
-        return;
-      }
       transport.startVoting(roomCode).catchError((Object e) {
         emit(state.copyWith(errorMessage: 'Gagal memulai voting: $e'));
       });

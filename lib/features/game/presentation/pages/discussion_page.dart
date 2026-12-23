@@ -1115,87 +1115,123 @@ class _DiscussionPageState extends State<DiscussionPage>
                     ],
                   ),
                 ),
-                // Strip status + tombol cepat ke voting
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.gutterLg,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (canVote || isTimerExpired)
-                        ? AppColors.primary.withValues(alpha: 0.08)
-                        : AppColors.surfaceContainer,
-                    border: const Border(
-                      top: BorderSide(
-                        color: AppColors.outlineVariant,
-                        width: 0.5,
+                // Strip status + tombol konsensus ke voting (bisa ditekan semua pemain hidup)
+                Builder(
+                  builder: (context) {
+                    final aliveConnectedCount = alivePlayers
+                        .where((p) => state.isPlayerConnected(p.id))
+                        .length;
+                    final targetReadyCount = aliveConnectedCount > 0
+                        ? aliveConnectedCount
+                        : alivePlayers.length;
+                    final readyCount = alivePlayers
+                        .where(
+                          (p) => state.votingReadyPlayerIds.contains(p.id),
+                        )
+                        .length;
+                    final hasPressedVoting = state.hasLocalPlayerPressedVoting;
+                    final canPressVoting =
+                        (canVote || isTimerExpired) &&
+                        isLocalAlive &&
+                        !hasPressedVoting;
+                    final stripText = readyCount > 0
+                        ? '$readyCount/$targetReadyCount pemain siap voting'
+                        : statusMessage;
+
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.gutterLg,
+                        vertical: 6,
                       ),
-                      bottom: BorderSide(
-                        color: AppColors.outlineVariant,
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isTimerExpired
-                            ? Icons.timer_off_outlined
-                            : canVote
-                            ? Icons.check_circle_outline
-                            : Icons.hourglass_top_rounded,
-                        size: 15,
+                      decoration: BoxDecoration(
                         color: (canVote || isTimerExpired)
-                            ? AppColors.primary
-                            : AppColors.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          statusMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: (canVote || isTimerExpired)
-                                ? AppColors.primary
-                                : AppColors.onSurfaceVariant,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                            ? AppColors.primary.withValues(alpha: 0.08)
+                            : AppColors.surfaceContainer,
+                        border: const Border(
+                          top: BorderSide(
+                            color: AppColors.outlineVariant,
+                            width: 0.5,
+                          ),
+                          bottom: BorderSide(
+                            color: AppColors.outlineVariant,
+                            width: 0.5,
                           ),
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.gutterSm),
-                      FilledButton.icon(
-                        onPressed: (canVote && state.isHost)
-                            ? () {
-                                _pendingAutoVoting = false;
-                                SfxService.instance.play(SfxCue.subtleTick);
-                                cubit.startVoting();
-                              }
-                            : null,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: Icon(
-                          canVote
-                              ? Icons.how_to_vote_outlined
-                              : Icons.lock_clock_outlined,
-                          size: 15,
-                        ),
-                        label: Text(
-                          !canVote
-                              ? '${secondsUntilVote}d'
-                              : !state.isHost
-                              ? 'Tunggu Host'
-                              : 'Voting',
-                          style: const TextStyle(fontSize: 12),
-                        ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isTimerExpired
+                                ? Icons.timer_off_outlined
+                                : readyCount > 0
+                                ? Icons.how_to_vote_outlined
+                                : canVote
+                                ? Icons.check_circle_outline
+                                : Icons.hourglass_top_rounded,
+                            size: 15,
+                            color: (canVote || isTimerExpired)
+                                ? AppColors.primary
+                                : AppColors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              stripText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: (canVote || isTimerExpired)
+                                    ? AppColors.primary
+                                    : AppColors.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.gutterSm),
+                          FilledButton.icon(
+                            onPressed: canPressVoting
+                                ? () {
+                                    _pendingAutoVoting = false;
+                                    SfxService.instance.play(SfxCue.subtleTick);
+                                    cubit.startVoting();
+                                  }
+                                : null,
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: Icon(
+                              !isLocalAlive
+                                  ? Icons.block_rounded
+                                  : hasPressedVoting
+                                  ? Icons.check_circle_outline
+                                  : canVote
+                                  ? Icons.how_to_vote_outlined
+                                  : Icons.lock_clock_outlined,
+                              size: 15,
+                            ),
+                            label: Text(
+                              !isLocalAlive
+                                  ? 'Tereliminasi'
+                                  : !canVote && !isTimerExpired
+                                  ? '${secondsUntilVote}d'
+                                  : hasPressedVoting
+                                  ? 'Siap ($readyCount/$targetReadyCount)'
+                                  : 'Voting ($readyCount/$targetReadyCount)',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
                 ?tieBanner,
                 // Banner giliran bicara (Opsi B: bergantian dengan timer pendek)

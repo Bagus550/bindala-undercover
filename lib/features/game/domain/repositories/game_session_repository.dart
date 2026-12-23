@@ -45,6 +45,7 @@ class RoomSnapshotDto {
   final Map<String, String>
   votes; // voterId -> targetId (hanya saat/setelah reveal)
   final Set<String> submittedVoterIds;
+  final Set<String> votingReadyPlayerIds;
   final VoteResult? lastVoteResult;
   final String? lastEliminatedPlayerId;
   final String? pendingMrWhitePlayerId;
@@ -66,6 +67,7 @@ class RoomSnapshotDto {
     required this.players,
     this.votes = const {},
     this.submittedVoterIds = const {},
+    this.votingReadyPlayerIds = const {},
     this.lastVoteResult,
     this.lastEliminatedPlayerId,
     this.pendingMrWhitePlayerId,

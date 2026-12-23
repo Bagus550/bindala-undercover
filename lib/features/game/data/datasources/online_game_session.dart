@@ -83,6 +83,12 @@ class OnlineGameSession implements GameSessionTransport {
   io.Socket? _socket;
   int _lastAppliedVersion = -1;
   ReconnectCredential? _activeCredential;
+  bool _disposed = false;
+
+  void _safeAdd<T>(StreamController<T> controller, T value) {
+    if (_disposed || controller.isClosed) return;
+    controller.add(value);
+  }
 
   OnlineGameSession({required this.serverUrl, CredentialStore? credentialStore})
     : credentialStore = credentialStore ?? SharedPrefsCredentialStore();
@@ -105,13 +111,13 @@ class OnlineGameSession implements GameSessionTransport {
   Future<io.Socket> _ensureSocket() async {
     if (_socket != null) {
       if (!_socket!.connected) {
-        _connectionStatus.add(ConnectionStatus.reconnecting);
+        _safeAdd(_connectionStatus, ConnectionStatus.reconnecting);
         _socket!.connect();
       }
       return _socket!;
     }
 
-    _connectionStatus.add(ConnectionStatus.connecting);
+    _safeAdd(_connectionStatus, ConnectionStatus.connecting);
     final socket = io.io(
       serverUrl,
       io.OptionBuilder()
@@ -124,7 +130,8 @@ class OnlineGameSession implements GameSessionTransport {
     );
 
     socket.onConnect((_) async {
-      _connectionStatus.add(ConnectionStatus.connected);
+      if (_disposed) return;
+      _safeAdd(_connectionStatus, ConnectionStatus.connected);
       final cred = _activeCredential;
       if (cred != null) {
         _lastAppliedVersion = -1;
@@ -137,28 +144,29 @@ class OnlineGameSession implements GameSessionTransport {
     });
 
     socket.onReconnectAttempt((_) {
-      _connectionStatus.add(ConnectionStatus.reconnecting);
+      _safeAdd(_connectionStatus, ConnectionStatus.reconnecting);
     });
 
     socket.onDisconnect((_) {
-      _connectionStatus.add(ConnectionStatus.disconnected);
+      _safeAdd(_connectionStatus, ConnectionStatus.disconnected);
     });
 
     socket.on('room_snapshot', (data) {
-      if (data is! Map) return;
+      if (_disposed || data is! Map) return;
       final dto = _parseSnapshot(Map<String, dynamic>.from(data));
       if (dto.roomCode != _activeCredential?.roomCode) {
         _lastAppliedVersion = -1;
       }
       if (dto.version <= _lastAppliedVersion) return;
       _lastAppliedVersion = dto.version;
-      _snapshots.add(dto);
+      _safeAdd(_snapshots, dto);
     });
 
     socket.on('private_role', (data) {
-      if (data is! Map) return;
+      if (_disposed || data is! Map) return;
       final map = Map<String, dynamic>.from(data);
-      _privateRoles.add(
+      _safeAdd(
+        _privateRoles,
         PrivatePlayerSecret(
           roomCode: (map['roomCode'] as String).toUpperCase(),
           playerId: map['playerId'] as String,
@@ -169,13 +177,14 @@ class OnlineGameSession implements GameSessionTransport {
     });
 
     socket.on('room_error', (data) {
+      if (_disposed) return;
       if (data is Map && data['message'] != null) {
-        _errors.add(data['message'].toString());
+        _safeAdd(_errors, data['message'].toString());
       }
     });
 
     socket.on('chat_message', (data) {
-      if (data is! Map) return;
+      if (_disposed || data is! Map) return;
       final map = Map<String, dynamic>.from(data);
       final text = map['text']?.toString().trim() ?? '';
       if (text.isEmpty) return;
@@ -186,7 +195,8 @@ class OnlineGameSession implements GameSessionTransport {
         String s => DateTime.tryParse(s) ?? DateTime.now(),
         _ => DateTime.now(),
       };
-      _chatMessages.add(
+      _safeAdd(
+        _chatMessages,
         ChatMessage(
           id:
               (map['id'] ??
@@ -423,13 +433,18 @@ class OnlineGameSession implements GameSessionTransport {
 
   @override
   Future<void> dispose() async {
-    _socket?.dispose();
+    if (_disposed) return;
+    _disposed = true;
+    final socket = _socket;
     _socket = null;
-    await _snapshots.close();
-    await _privateRoles.close();
-    await _connectionStatus.close();
-    await _errors.close();
-    await _chatMessages.close();
+    socket?.clearListeners();
+    socket?.disconnect();
+    socket?.dispose();
+    if (!_snapshots.isClosed) await _snapshots.close();
+    if (!_privateRoles.isClosed) await _privateRoles.close();
+    if (!_connectionStatus.isClosed) await _connectionStatus.close();
+    if (!_errors.isClosed) await _errors.close();
+    if (!_chatMessages.isClosed) await _chatMessages.close();
   }
 
   RoomSnapshotDto _parseSnapshot(Map<String, dynamic> json) {
@@ -455,6 +470,9 @@ class OnlineGameSession implements GameSessionTransport {
       json['votes'] as Map? ?? const {},
     );
     final rawSubmitted = (json['submittedVoterIds'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toSet();
+    final rawVotingReady = (json['votingReadyPlayerIds'] as List? ?? const [])
         .map((e) => e.toString())
         .toSet();
 
@@ -519,6 +537,7 @@ class OnlineGameSession implements GameSessionTransport {
       players: players,
       votes: rawVotes.map((k, v) => MapEntry(k.toString(), v.toString())),
       submittedVoterIds: rawSubmitted,
+      votingReadyPlayerIds: rawVotingReady,
       lastVoteResult: voteResult,
       lastEliminatedPlayerId: json['lastEliminatedPlayerId'] as String?,
       pendingMrWhitePlayerId: json['pendingMrWhitePlayerId'] as String?,

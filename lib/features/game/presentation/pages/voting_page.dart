@@ -22,6 +22,39 @@ class VotingPage extends StatefulWidget {
 class _VotingPageState extends State<VotingPage> {
   String? _selectedTargetId;
 
+  Future<void> _confirmBack(BuildContext context, GameCubit cubit) async {
+    if (!cubit.state.isOnline) {
+      cubit.returnToLobby();
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari Room?'),
+        content: const Text(
+          'Permainan masih berlangsung. Jika keluar sekarang, kamu akan dihapus dari room ini.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: AppColors.onError,
+            ),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) {
+      cubit.returnToLobby();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -55,7 +88,7 @@ class _VotingPageState extends State<VotingPage> {
             child: Column(
               children: [
                 GamePageHeader(
-                  onBack: cubit.returnToLobby,
+                  onBack: () => _confirmBack(context, cubit),
                   eyebrow: 'Ronde ${state.roundNumber}',
                   eyebrowColor: AppColors.error,
                   title: 'Voting Eliminasi',
