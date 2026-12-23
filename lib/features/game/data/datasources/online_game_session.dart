@@ -15,23 +15,27 @@ import '../../domain/repositories/game_session_repository.dart';
 abstract class CredentialStore {
   Future<void> save(ReconnectCredential credential);
   Future<ReconnectCredential?> load(String roomCode);
+  Future<ReconnectCredential?> loadLast();
   Future<void> clear(String roomCode);
 }
 
 class SharedPrefsCredentialStore implements CredentialStore {
   static const _prefix = 'bindala_undercover_cred_v1_';
+  static const _lastRoomKey = 'bindala_undercover_last_room_v1';
 
   @override
   Future<void> save(ReconnectCredential credential) async {
     final prefs = await SharedPreferences.getInstance();
+    final code = credential.roomCode.toUpperCase();
     await prefs.setString(
-      '$_prefix${credential.roomCode.toUpperCase()}',
+      '$_prefix$code',
       jsonEncode({
-        'roomCode': credential.roomCode.toUpperCase(),
+        'roomCode': code,
         'playerId': credential.playerId,
         'reconnectToken': credential.reconnectToken,
       }),
     );
+    await prefs.setString(_lastRoomKey, code);
   }
 
   @override
@@ -48,9 +52,21 @@ class SharedPrefsCredentialStore implements CredentialStore {
   }
 
   @override
+  Future<ReconnectCredential?> loadLast() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastCode = prefs.getString(_lastRoomKey);
+    if (lastCode == null || lastCode.trim().isEmpty) return null;
+    return load(lastCode);
+  }
+
+  @override
   Future<void> clear(String roomCode) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('$_prefix${roomCode.toUpperCase()}');
+    final normalized = roomCode.toUpperCase();
+    await prefs.remove('$_prefix$normalized');
+    if (prefs.getString(_lastRoomKey) == normalized) {
+      await prefs.remove(_lastRoomKey);
+    }
   }
 }
 
@@ -111,6 +127,7 @@ class OnlineGameSession implements GameSessionTransport {
       _connectionStatus.add(ConnectionStatus.connected);
       final cred = _activeCredential;
       if (cred != null) {
+        _lastAppliedVersion = -1;
         socket.emit('reconnect_room', {
           'roomCode': cred.roomCode,
           'playerId': cred.playerId,
@@ -274,11 +291,62 @@ class OnlineGameSession implements GameSessionTransport {
     _activeCredential = credential;
     _lastAppliedVersion = -1;
     final socket = await _ensureSocket();
-    socket.emit('reconnect_room', {
-      'roomCode': credential.roomCode.toUpperCase(),
-      'playerId': credential.playerId,
-      'reconnectToken': credential.reconnectToken,
-    });
+    final completer = Completer<void>();
+    socket.emitWithAck(
+      'reconnect_room',
+      {
+        'roomCode': credential.roomCode.toUpperCase(),
+        'playerId': credential.playerId,
+        'reconnectToken': credential.reconnectToken,
+      },
+      ack: (res) {
+        if (res is Map && res['ok'] == true) {
+          credentialStore.save(credential).then((_) {
+            if (!completer.isCompleted) completer.complete();
+          });
+        } else {
+          final msg = (res is Map ? res['message'] : null) ??
+              'Gagal bergabung kembali ke room.';
+          if (!completer.isCompleted) {
+            completer.completeError(StateError(msg.toString()));
+          }
+        }
+      },
+    );
+    await completer.future.timeout(const Duration(seconds: 10));
+  }
+
+  @override
+  Future<void> requestSync(String roomCode) async {
+    final socket = await _ensureSocket();
+    _lastAppliedVersion = -1;
+    socket.emit('request_room_sync', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
+  Future<Map<String, dynamic>?> checkReconnect(
+    ReconnectCredential credential,
+  ) async {
+    final socket = await _ensureSocket();
+    final completer = Completer<Map<String, dynamic>?>();
+    socket.emitWithAck(
+      'check_reconnect',
+      {
+        'roomCode': credential.roomCode.toUpperCase(),
+        'playerId': credential.playerId,
+        'reconnectToken': credential.reconnectToken,
+      },
+      ack: (res) {
+        if (!completer.isCompleted) {
+          if (res is Map) {
+            completer.complete(Map<String, dynamic>.from(res));
+          } else {
+            completer.complete(null);
+          }
+        }
+      },
+    );
+    return completer.future.timeout(const Duration(seconds: 8));
   }
 
   @override

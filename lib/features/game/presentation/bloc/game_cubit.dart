@@ -24,6 +24,22 @@ import '../../domain/usecases/start_game_usecase.dart';
 import '../../domain/usecases/submit_votes_usecase.dart';
 import 'game_state.dart';
 
+class PendingReconnectSession {
+  final ReconnectCredential credential;
+  final RoundPhase phase;
+  final int roundNumber;
+  final String playerName;
+  final String serverUrl;
+
+  const PendingReconnectSession({
+    required this.credential,
+    required this.phase,
+    required this.roundNumber,
+    required this.playerName,
+    required this.serverUrl,
+  });
+}
+
 class GameCubit extends Cubit<GameState> {
   final StartGameUseCase startGameUseCase;
   final SubmitVotesUseCase submitVotesUseCase;
@@ -95,7 +111,14 @@ class GameCubit extends Cubit<GameState> {
     _localRevealAckSent = false;
 
     _connSub = transport.connectionStatus.listen((status) {
+      final wasDisconnected =
+          state.connectionStatus != ConnectionStatus.connected;
       emit(state.copyWith(connectionStatus: status));
+      if (wasDisconnected &&
+          status == ConnectionStatus.connected &&
+          state.isOnline) {
+        requestOnlineSync();
+      }
     });
 
     _errorSub = transport.errors.listen((message) {
@@ -195,6 +218,128 @@ class GameCubit extends Cubit<GameState> {
     }
   }
 
+  Future<void> requestOnlineSync() async {
+    final transport = _onlineTransport;
+    final roomCode = state.roomCode;
+    if (transport == null || roomCode == null) return;
+    try {
+      await transport.requestSync(roomCode);
+    } catch (_) {}
+  }
+
+  Future<PendingReconnectSession?> checkSavedOnlineSession() async {
+    if (state.isOnline) return null;
+    final store = SharedPrefsCredentialStore();
+    final cred = await store.loadLast();
+    if (cred == null) return null;
+
+    final resolvedUrl = ServerConfig.normalizeUrl(await ServerConfig.loadUrl());
+    final transport = OnlineGameSession(
+      serverUrl: resolvedUrl,
+      credentialStore: store,
+    );
+    try {
+      final res = await transport.checkReconnect(cred);
+      if (res == null || res['ok'] != true) {
+        await store.clear(cred.roomCode);
+        return null;
+      }
+      final phaseName = res['phase'] as String? ?? 'lobby';
+      final phase = RoundPhase.values.firstWhere(
+        (p) => p.name == phaseName,
+        orElse: () => RoundPhase.lobby,
+      );
+      return PendingReconnectSession(
+        credential: cred,
+        phase: phase,
+        roundNumber: (res['roundNumber'] as num?)?.toInt() ?? 1,
+        playerName: (res['playerName'] ?? '').toString(),
+        serverUrl: resolvedUrl,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      await transport.dispose();
+    }
+  }
+
+  Future<void> dismissSavedOnlineSession(String roomCode) async {
+    final store = SharedPrefsCredentialStore();
+    await store.clear(roomCode);
+  }
+
+  Future<bool> reconnectOnlineRoom(
+    ReconnectCredential credential, {
+    String? serverUrl,
+  }) async {
+    emit(state.copyWith(isLoading: true, clearError: true));
+    await _disposeOnlineTransport();
+
+    final resolvedUrl = ServerConfig.normalizeUrl(
+      serverUrl ?? await ServerConfig.loadUrl(),
+    );
+    final store = SharedPrefsCredentialStore();
+    final transport = OnlineGameSession(
+      serverUrl: resolvedUrl,
+      credentialStore: store,
+    );
+    RoomSnapshotDto? bufferedSnapshot;
+    StreamSubscription<RoomSnapshotDto>? tempSnapSub;
+    StreamSubscription<PrivatePlayerSecret>? tempRoleSub;
+    StreamSubscription<ConnectionStatus>? tempSub;
+    try {
+      tempSub = transport.connectionStatus.listen((status) {
+        emit(state.copyWith(connectionStatus: status));
+      });
+      tempSnapSub = transport.snapshots.listen((dto) {
+        bufferedSnapshot = dto;
+      });
+      tempRoleSub = transport.privateRoles.listen(applyPrivateRole);
+      await transport.reconnect(credential);
+      await tempSub.cancel();
+      await tempSnapSub.cancel();
+      await tempRoleSub.cancel();
+      bindOnlineSession(
+        transport,
+        localPlayerId: credential.playerId,
+        roomCode: credential.roomCode,
+        ownsTransport: true,
+      );
+      emit(
+        state.copyWith(
+          roomCode: credential.roomCode.toUpperCase(),
+          localPlayerId: credential.playerId,
+          connectionStatus: ConnectionStatus.connected,
+          isLoading: false,
+          clearError: true,
+        ),
+      );
+      if (bufferedSnapshot != null) {
+        applyRoomSnapshot(
+          bufferedSnapshot!,
+          localPlayerId: credential.playerId,
+        );
+      } else {
+        await transport.requestSync(credential.roomCode);
+      }
+      return true;
+    } catch (e) {
+      await tempSub?.cancel();
+      await tempSnapSub?.cancel();
+      await tempRoleSub?.cancel();
+      await store.clear(credential.roomCode);
+      await transport.dispose();
+      emit(
+        state.copyWith(
+          isLoading: false,
+          connectionStatus: ConnectionStatus.disconnected,
+          errorMessage: 'Gagal bergabung kembali: $e',
+        ),
+      );
+      return false;
+    }
+  }
+
   Future<bool> joinOnlineRoom({
     required String roomCode,
     required String playerName,
@@ -220,6 +365,19 @@ class GameCubit extends Cubit<GameState> {
       serverUrl ?? await ServerConfig.loadUrl(),
     );
     await ServerConfig.saveUrl(resolvedUrl);
+
+    // Jika pemain pernah tergabung di room ini dan sesi masih berlaku,
+    // langsung reconnect ke kondisi room terkini (termasuk saat fase voting/diskusi).
+    final store = SharedPrefsCredentialStore();
+    final existingCred = await store.load(cleanCode);
+    if (existingCred != null) {
+      final rejoined = await reconnectOnlineRoom(
+        existingCred,
+        serverUrl: resolvedUrl,
+      );
+      if (rejoined) return true;
+      emit(state.copyWith(isLoading: true, clearError: true));
+    }
 
     final transport = OnlineGameSession(serverUrl: resolvedUrl);
     RoomSnapshotDto? bufferedSnapshot;

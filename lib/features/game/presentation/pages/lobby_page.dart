@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radii.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../domain/entities/round_phase.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
 import '../widgets/online_room_sheet.dart';
@@ -20,13 +21,71 @@ class LobbyPage extends StatefulWidget {
 }
 
 class _LobbyPageState extends State<LobbyPage> {
+  static bool _checkedPendingReconnect = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       AppUpdateConfig.checkAuto(context);
+      _promptReconnectIfAvailable();
     });
+  }
+
+  String _phaseLabel(RoundPhase phase) => switch (phase) {
+    RoundPhase.lobby => 'Lobby Menunggu',
+    RoundPhase.playerSetup => 'Persiapan Pemain',
+    RoundPhase.reveal => 'Pembagian Kata',
+    RoundPhase.discussion => 'Sesi Diskusi',
+    RoundPhase.voting => 'Voting Eliminasi',
+    RoundPhase.eliminationReveal => 'Pengungkapan Eliminasi',
+    RoundPhase.mrWhiteGuess => 'Tebakan Mr. White',
+    RoundPhase.gameOver => 'Laporan Akhir Ronde',
+  };
+
+  Future<void> _promptReconnectIfAvailable() async {
+    if (_checkedPendingReconnect) return;
+    _checkedPendingReconnect = true;
+    final cubit = context.read<GameCubit>();
+    if (cubit.state.isOnline) return;
+
+    final pending = await cubit.checkSavedOnlineSession();
+    if (!mounted || pending == null || cubit.state.isOnline) return;
+
+    final shouldRejoin = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Gabung Kembali ke Room?'),
+        content: Text(
+          'Kamu masih punya sesi aktif di room ${pending.credential.roomCode} '
+          'sebagai "${pending.playerName}".\n\n'
+          'Kondisi saat ini: ${_phaseLabel(pending.phase)} '
+          '(Putaran ${pending.roundNumber}).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Hapus Sesi'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Gabung Kembali'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return;
+    if (shouldRejoin == true) {
+      await cubit.reconnectOnlineRoom(
+        pending.credential,
+        serverUrl: pending.serverUrl,
+      );
+    } else if (shouldRejoin == false) {
+      await cubit.dismissSavedOnlineSession(pending.credential.roomCode);
+    }
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bindala_undercover/core/services/sfx_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -63,6 +64,8 @@ class _DiscussionPageState extends State<DiscussionPage>
   int _lastMessageCount = 0;
   String? _mentionQuery;
   int _mentionStartIndex = -1;
+  String? _lastTurnSpeakerId;
+  int? _lastTurnEndsAtEpochMs;
 
   @override
   void initState() {
@@ -72,11 +75,54 @@ class _DiscussionPageState extends State<DiscussionPage>
     _trackedRound = state.roundNumber;
     _lastMessageCount = state.chatMessages.length;
     _turnRemainingSeconds = _computeTurnRemaining(state);
+    _lastTurnSpeakerId = state.currentSpeakerId;
+    _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
     if (state.phase == RoundPhase.discussion) {
       _startClock(reset: true, notify: false);
       _startTipTimer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _notifyIfMyTurn(context.read<GameCubit>().state, forceCheck: true);
+      });
     }
     _messageController.addListener(_updateMentionState);
+  }
+
+  void _notifyIfMyTurn(GameState state, {bool forceCheck = false}) {
+    if (!state.isOnline ||
+        state.phase != RoundPhase.discussion ||
+        state.turnsComplete) {
+      _lastTurnSpeakerId = state.currentSpeakerId;
+      _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
+      return;
+    }
+
+    final isMyTurn =
+        (state.localPlayer?.isAlive ?? false) &&
+        state.currentSpeakerId != null &&
+        state.currentSpeakerId == state.localPlayerId;
+    final turnChanged =
+        state.currentSpeakerId != _lastTurnSpeakerId ||
+        state.turnEndsAtEpochMs != _lastTurnEndsAtEpochMs;
+
+    _lastTurnSpeakerId = state.currentSpeakerId;
+    _lastTurnEndsAtEpochMs = state.turnEndsAtEpochMs;
+
+    if (isMyTurn && (forceCheck || turnChanged)) {
+      HapticFeedback.heavyImpact();
+      HapticFeedback.vibrate();
+      SfxService.instance.play(SfxCue.subtleTick);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              duration: Duration(seconds: 3),
+              content: Text('Giliranmu! Segera berikan 1 petunjuk.'),
+            ),
+          );
+      }
+    }
   }
 
   @override
@@ -378,6 +424,8 @@ class _DiscussionPageState extends State<DiscussionPage>
         _turnRemainingSeconds = nextTurnRemaining;
       });
     }
+
+    _notifyIfMyTurn(state);
 
     if (state.phase != RoundPhase.discussion) {
       _pendingAutoVoting = false;

@@ -55,8 +55,36 @@ class UndercoverApp extends StatelessWidget {
   }
 }
 
-class GameFlowHost extends StatelessWidget {
+class GameFlowHost extends StatefulWidget {
   const GameFlowHost({super.key});
+
+  @override
+  State<GameFlowHost> createState() => _GameFlowHostState();
+}
+
+class _GameFlowHostState extends State<GameFlowHost>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final cubit = context.read<GameCubit>();
+      if (cubit.state.isOnline) {
+        cubit.requestOnlineSync();
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

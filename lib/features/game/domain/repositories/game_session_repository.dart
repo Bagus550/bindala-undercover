@@ -101,6 +101,8 @@ abstract class GameSessionTransport {
   });
 
   Future<void> reconnect(ReconnectCredential credential);
+  Future<void> requestSync(String roomCode);
+  Future<Map<String, dynamic>?> checkReconnect(ReconnectCredential credential);
   Future<void> startGame(String roomCode);
   Future<void> advanceReveal(String roomCode);
   Future<void> startVoting(String roomCode);
