@@ -627,6 +627,7 @@ class GameCubit extends Cubit<GameState> {
         hostId: dto.hostId,
         submittedVoterIds: dto.submittedVoterIds,
         votingReadyPlayerIds: filteredReadyIds,
+        lobbyReadyPlayerIds: dto.lobbyReadyPlayerIds,
         playerConnectedById: connectedMap,
         playerCount: dto.settings.playerCount,
         undercoverCount: dto.settings.undercoverCount,
@@ -1288,6 +1289,23 @@ class GameCubit extends Cubit<GameState> {
       playerProfiles: profiles,
       preserveSeries: !state.isSeriesComplete,
     );
+  }
+
+  Future<void> requestReturnToWaitingLobby() async {
+    if (!state.isOnline) {
+      returnToLobby();
+      return;
+    }
+    final transport = _onlineTransport;
+    final roomCode = state.roomCode;
+    if (transport == null || roomCode == null) return;
+    try {
+      await transport.returnToWaitingLobby(roomCode);
+    } catch (e) {
+      emit(
+        state.copyWith(errorMessage: 'Gagal kembali ke room tunggu: $e'),
+      );
+    }
   }
 
   void returnToLobby() {

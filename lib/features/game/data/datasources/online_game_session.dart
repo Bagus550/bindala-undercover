@@ -434,13 +434,39 @@ class OnlineGameSession implements GameSessionTransport {
   }
 
   @override
+  Future<void> returnToWaitingLobby(String roomCode) async {
+    final socket = await _ensureSocket();
+    socket.emit('return_to_lobby', {'roomCode': roomCode.toUpperCase()});
+  }
+
+  @override
   Future<void> leaveRoom(String roomCode) async {
     final normalized = roomCode.toUpperCase();
-    _socket?.emit('leave_room', {'roomCode': normalized});
-    await credentialStore.clear(normalized);
+    // Clear active credential immediately so onConnect won't auto-rejoin.
     if (_activeCredential?.roomCode == normalized) {
       _activeCredential = null;
     }
+
+    final socket = _socket;
+    if (socket != null && socket.connected) {
+      final completer = Completer<void>();
+      socket.emitWithAck(
+        'leave_room',
+        {'roomCode': normalized},
+        ack: (_) {
+          if (!completer.isCompleted) completer.complete();
+        },
+      );
+      try {
+        await completer.future.timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // Proceed with cleanup even if server ack times out.
+      }
+    } else if (socket != null) {
+      socket.emit('leave_room', {'roomCode': normalized});
+    }
+
+    await credentialStore.clear(normalized);
   }
 
   @override
@@ -486,6 +512,9 @@ class OnlineGameSession implements GameSessionTransport {
         .map((e) => e.toString())
         .toSet();
     final rawVotingReady = (json['votingReadyPlayerIds'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toSet();
+    final rawLobbyReady = (json['lobbyReadyPlayerIds'] as List? ?? const [])
         .map((e) => e.toString())
         .toSet();
 
@@ -551,6 +580,7 @@ class OnlineGameSession implements GameSessionTransport {
       votes: rawVotes.map((k, v) => MapEntry(k.toString(), v.toString())),
       submittedVoterIds: rawSubmitted,
       votingReadyPlayerIds: rawVotingReady,
+      lobbyReadyPlayerIds: rawLobbyReady,
       lastVoteResult: voteResult,
       lastEliminatedPlayerId: json['lastEliminatedPlayerId'] as String?,
       pendingMrWhitePlayerId: json['pendingMrWhitePlayerId'] as String?,

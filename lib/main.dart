@@ -20,6 +20,7 @@ import 'features/game/presentation/pages/player_setup_page.dart';
 import 'features/game/presentation/pages/reveal_page.dart';
 import 'features/game/presentation/pages/round_report_page.dart';
 import 'features/game/presentation/pages/voting_page.dart';
+import 'features/game/presentation/widgets/confirm_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -170,21 +171,44 @@ class _GameFlowHostState extends State<GameFlowHost>
             );
           }
 
-          return AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            switchInCurve: Curves.easeOutCubic,
-            child: KeyedSubtree(
-              key: ValueKey(state.phase),
-              child: switch (state.phase) {
-                RoundPhase.lobby => const LobbyPage(),
-                RoundPhase.playerSetup => const PlayerSetupPage(),
-                RoundPhase.reveal => const RevealPage(),
-                RoundPhase.discussion => const DiscussionPage(),
-                RoundPhase.voting => const VotingPage(),
-                RoundPhase.eliminationReveal => const EliminationRevealPage(),
-                RoundPhase.mrWhiteGuess => const MrWhiteGuessPage(),
-                RoundPhase.gameOver => const RoundReportPage(),
-              },
+          return PopScope(
+            canPop: !state.isOnline && state.phase == RoundPhase.lobby,
+            onPopInvokedWithResult: (didPop, _) async {
+              if (didPop) return;
+              final cubit = context.read<GameCubit>();
+              if (state.isOnline) {
+                final confirmed = await showLeaveRoomConfirmDialog(
+                  context,
+                  isInGame: state.phase != RoundPhase.lobby,
+                );
+                if (confirmed && context.mounted) {
+                  cubit.leaveOnlineRoom();
+                }
+                return;
+              }
+              if (state.phase != RoundPhase.lobby) {
+                final confirmed = await showReturnToLobbyConfirmDialog(context);
+                if (confirmed && context.mounted) {
+                  cubit.returnToLobby();
+                }
+              }
+            },
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              switchInCurve: Curves.easeOutCubic,
+              child: KeyedSubtree(
+                key: ValueKey(state.phase),
+                child: switch (state.phase) {
+                  RoundPhase.lobby => const LobbyPage(),
+                  RoundPhase.playerSetup => const PlayerSetupPage(),
+                  RoundPhase.reveal => const RevealPage(),
+                  RoundPhase.discussion => const DiscussionPage(),
+                  RoundPhase.voting => const VotingPage(),
+                  RoundPhase.eliminationReveal => const EliminationRevealPage(),
+                  RoundPhase.mrWhiteGuess => const MrWhiteGuessPage(),
+                  RoundPhase.gameOver => const RoundReportPage(),
+                },
+              ),
             ),
           );
         },

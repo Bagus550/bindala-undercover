@@ -10,6 +10,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../domain/entities/player.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/game_page_header.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/sticky_action_bar.dart';
@@ -49,34 +50,15 @@ class _VotingPageState extends State<VotingPage> {
 
   Future<void> _confirmBack(BuildContext context, GameCubit cubit) async {
     if (!cubit.state.isOnline) {
-      cubit.returnToLobby();
+      final confirmed = await showReturnToLobbyConfirmDialog(context);
+      if (confirmed && mounted) {
+        cubit.returnToLobby();
+      }
       return;
     }
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Keluar dari Room?'),
-        content: const Text(
-          'Permainan masih berlangsung. Jika keluar sekarang, kamu akan dihapus dari room ini.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: AppColors.onError,
-            ),
-            child: const Text('Keluar'),
-          ),
-        ],
-      ),
-    );
-    if (leave == true && mounted) {
-      cubit.returnToLobby();
+    final leave = await showLeaveRoomConfirmDialog(context, isInGame: true);
+    if (leave && mounted) {
+      cubit.leaveOnlineRoom();
     }
   }
 
@@ -89,6 +71,9 @@ class _VotingPageState extends State<VotingPage> {
         final cubit = context.read<GameCubit>();
         final alivePlayers = state.alivePlayers;
         final isOnline = state.isOnline;
+        final activeVoterCount = isOnline
+            ? alivePlayers.where((p) => state.isPlayerConnected(p.id)).length
+            : alivePlayers.length;
         final localSubmitted = state.hasLocalPlayerSubmittedVote;
         final localAlive = !isOnline || (state.localPlayer?.isAlive ?? true);
         final remaining = _remainingSeconds(state);
@@ -137,7 +122,7 @@ class _VotingPageState extends State<VotingPage> {
                       ],
                       Text(
                         isOnline
-                            ? '${state.submittedVoterIds.length}/${alivePlayers.length} Vote'
+                            ? '${state.submittedVoterIds.length}/${activeVoterCount > 0 ? activeVoterCount : alivePlayers.length} Vote'
                             : '${alivePlayers.length} Aktif',
                         style: theme.textTheme.labelLarge?.copyWith(
                           color: AppColors.onSurfaceVariant,

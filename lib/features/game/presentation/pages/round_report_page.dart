@@ -291,17 +291,84 @@ class _RoundReportPageState extends State<RoundReportPage>
                           : 'Lanjut Ronde ${state.completedMatches + 1}/${state.totalRounds}',
                     ),
                   ),
-                  secondaryButton: OutlinedButton(
-                    onPressed: state.isLoading
-                        ? null
-                        : () {
-                            SfxService.instance.play(SfxCue.subtleTick);
-                            cubit.returnToLobby();
+                  secondaryButton: state.isOnline
+                      ? Builder(
+                          builder: (context) {
+                            final connectedPlayers = state.players
+                                .where((p) => state.isPlayerConnected(p.id))
+                                .toList();
+                            final totalCount = connectedPlayers.isNotEmpty
+                                ? connectedPlayers.length
+                                : state.players.length;
+                            final readyCount = connectedPlayers
+                                .where(
+                                  (p) =>
+                                      state.lobbyReadyPlayerIds.contains(p.id),
+                                )
+                                .length;
+                            final waitingNames = connectedPlayers
+                                .where(
+                                  (p) =>
+                                      !state.lobbyReadyPlayerIds.contains(p.id),
+                                )
+                                .map((p) => p.name)
+                                .toList();
+                            final hasPressed =
+                                state.hasLocalPlayerPressedReturnToLobby;
+
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (readyCount > 0 && waitingNames.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(
+                                      'Menunggu kembali: ${waitingNames.join(", ")}',
+                                      textAlign: TextAlign.center,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: AppColors.onSurfaceVariant,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    onPressed: (state.isLoading || hasPressed)
+                                        ? null
+                                        : () {
+                                            SfxService.instance.play(
+                                              SfxCue.subtleTick,
+                                            );
+                                            cubit.requestReturnToWaitingLobby();
+                                          },
+                                    icon: Icon(
+                                      hasPressed
+                                          ? Icons.check_circle_outline
+                                          : Icons.meeting_room_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      hasPressed
+                                          ? 'Menunggu Pemain Lain ($readyCount/$totalCount)'
+                                          : 'Kembali ke Room Tunggu ($readyCount/$totalCount)',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
                           },
-                    child: Text(
-                      state.isOnline ? 'Keluar dari Room' : 'Ubah Pemain di Lobby',
-                    ),
-                  ),
+                        )
+                      : OutlinedButton(
+                          onPressed: state.isLoading
+                              ? null
+                              : () {
+                                  SfxService.instance.play(SfxCue.subtleTick);
+                                  cubit.returnToLobby();
+                                },
+                          child: const Text('Ubah Pemain di Lobby'),
+                        ),
                 ),
               ],
             ),

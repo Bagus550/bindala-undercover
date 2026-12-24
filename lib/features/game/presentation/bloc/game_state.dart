@@ -36,6 +36,7 @@ class GameState {
   final String? hostId;
   final Set<String> submittedVoterIds;
   final Set<String> votingReadyPlayerIds;
+  final Set<String> lobbyReadyPlayerIds;
   final ConnectionStatus connectionStatus;
   final int? phaseEndsAtEpochMs;
   final Map<String, bool> playerConnectedById;
@@ -76,6 +77,7 @@ class GameState {
     this.hostId,
     this.submittedVoterIds = const {},
     this.votingReadyPlayerIds = const {},
+    this.lobbyReadyPlayerIds = const {},
     this.connectionStatus = ConnectionStatus.disconnected,
     this.phaseEndsAtEpochMs,
     this.playerConnectedById = const {},
@@ -103,6 +105,9 @@ class GameState {
 
   bool get hasLocalPlayerPressedVoting =>
       localPlayerId != null && votingReadyPlayerIds.contains(localPlayerId);
+
+  bool get hasLocalPlayerPressedReturnToLobby =>
+      localPlayerId != null && lobbyReadyPlayerIds.contains(localPlayerId);
 
   bool isPlayerConnected(String playerId) =>
       playerConnectedById[playerId] ?? true;
@@ -162,6 +167,7 @@ class GameState {
     bool clearHostId = false,
     Set<String>? submittedVoterIds,
     Set<String>? votingReadyPlayerIds,
+    Set<String>? lobbyReadyPlayerIds,
     ConnectionStatus? connectionStatus,
     int? phaseEndsAtEpochMs,
     bool clearPhaseEndsAtEpochMs = false,
@@ -216,6 +222,7 @@ class GameState {
       hostId: clearHostId ? null : (hostId ?? this.hostId),
       submittedVoterIds: submittedVoterIds ?? this.submittedVoterIds,
       votingReadyPlayerIds: votingReadyPlayerIds ?? this.votingReadyPlayerIds,
+      lobbyReadyPlayerIds: lobbyReadyPlayerIds ?? this.lobbyReadyPlayerIds,
       connectionStatus: connectionStatus ?? this.connectionStatus,
       phaseEndsAtEpochMs: clearPhaseEndsAtEpochMs
           ? null

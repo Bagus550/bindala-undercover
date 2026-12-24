@@ -52,6 +52,7 @@ class RoomSnapshotDto {
   votes; // voterId -> targetId (hanya saat/setelah reveal)
   final Set<String> submittedVoterIds;
   final Set<String> votingReadyPlayerIds;
+  final Set<String> lobbyReadyPlayerIds;
   final VoteResult? lastVoteResult;
   final String? lastEliminatedPlayerId;
   final String? pendingMrWhitePlayerId;
@@ -76,6 +77,7 @@ class RoomSnapshotDto {
     this.votes = const {},
     this.submittedVoterIds = const {},
     this.votingReadyPlayerIds = const {},
+    this.lobbyReadyPlayerIds = const {},
     this.lastVoteResult,
     this.lastEliminatedPlayerId,
     this.pendingMrWhitePlayerId,
@@ -132,6 +134,7 @@ abstract class GameSessionTransport {
     String? clientMessageId,
   });
   Future<void> rematch(String roomCode);
+  Future<void> returnToWaitingLobby(String roomCode);
   Future<void> leaveRoom(String roomCode);
   Future<void> dispose();
 }

@@ -9,6 +9,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../domain/entities/round_phase.dart';
 import '../bloc/game_cubit.dart';
 import '../bloc/game_state.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/online_room_sheet.dart';
 import '../widgets/sticky_action_bar.dart';
 import 'how_to_play_page.dart';
@@ -140,9 +141,15 @@ class _LobbyPageState extends State<LobbyPage> {
                             SfxService.instance.play(SfxCue.subtleTick);
                             cubit.startOnlineGame();
                           },
-                          onLeaveRoom: () {
+                          onLeaveRoom: () async {
                             SfxService.instance.play(SfxCue.subtleTick);
-                            cubit.leaveOnlineRoom();
+                            final confirmed = await showLeaveRoomConfirmDialog(
+                              context,
+                              isInGame: false,
+                            );
+                            if (confirmed && mounted) {
+                              cubit.leaveOnlineRoom();
+                            }
                           },
                         )
                       else ...[
