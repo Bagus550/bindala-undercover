@@ -93,12 +93,30 @@ class RoomSnapshotDto {
   });
 }
 
+class RoleReassignmentNotice {
+  final String roomCode;
+  final String playerId;
+  final RoleType role;
+  final String? secretWord;
+  final String replacedName;
+
+  const RoleReassignmentNotice({
+    required this.roomCode,
+    required this.playerId,
+    required this.role,
+    this.secretWord,
+    required this.replacedName,
+  });
+}
+
 abstract class GameSessionTransport {
   Stream<RoomSnapshotDto> get snapshots;
   Stream<PrivatePlayerSecret> get privateRoles;
   Stream<ConnectionStatus> get connectionStatus;
   Stream<String> get errors;
   Stream<ChatMessage> get chatMessages;
+  Stream<String> get lobbyRedirects;
+  Stream<RoleReassignmentNotice> get roleReassignments;
 
   Future<ReconnectCredential> createRoom({
     required String playerName,

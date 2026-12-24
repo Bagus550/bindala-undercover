@@ -85,9 +85,19 @@ class GameCubit extends Cubit<GameState> {
   StreamSubscription<String>? _errorSub;
   StreamSubscription<ChatMessage>? _chatSub;
   StreamSubscription<String>? _noticeSub;
+  StreamSubscription<String>? _lobbyRedirectSub;
+  StreamSubscription<RoleReassignmentNotice>? _roleReassignSub;
 
   void clearNoticeMessage() {
     emit(state.copyWith(clearNotice: true));
+  }
+
+  void clearLobbyRedirectReason() {
+    emit(state.copyWith(clearLobbyRedirectReason: true));
+  }
+
+  void clearRoleReassignmentNotice() {
+    emit(state.copyWith(clearRoleReassignmentNotice: true));
   }
 
   void bindOnlineSession(
@@ -102,6 +112,8 @@ class GameCubit extends Cubit<GameState> {
     _errorSub?.cancel();
     _chatSub?.cancel();
     _noticeSub?.cancel();
+    _lobbyRedirectSub?.cancel();
+    _roleReassignSub?.cancel();
 
     if (transport case OnlineGameSession online) {
       _noticeSub = online.roomNotices.listen((message) {
@@ -148,6 +160,24 @@ class GameCubit extends Cubit<GameState> {
     _chatSub = transport.chatMessages.listen((msg) {
       if (state.chatMessages.any((m) => m.id == msg.id)) return;
       emit(state.copyWith(chatMessages: [...state.chatMessages, msg]));
+    });
+
+    _lobbyRedirectSub = transport.lobbyRedirects.listen((reason) {
+      final trimmed = reason.trim();
+      if (trimmed.isEmpty) return;
+      emit(state.copyWith(lobbyRedirectReason: trimmed));
+    });
+
+    _roleReassignSub = transport.roleReassignments.listen((notice) {
+      applyPrivateRole(
+        PrivatePlayerSecret(
+          roomCode: notice.roomCode,
+          playerId: notice.playerId,
+          role: notice.role,
+          secretWord: notice.secretWord,
+        ),
+      );
+      emit(state.copyWith(roleReassignmentNotice: notice));
     });
   }
 
@@ -498,11 +528,16 @@ class GameCubit extends Cubit<GameState> {
     await _errorSub?.cancel();
     await _chatSub?.cancel();
     await _noticeSub?.cancel();
+    await _lobbyRedirectSub?.cancel();
+    await _roleReassignSub?.cancel();
     _snapshotSub = null;
     _privateRoleSub = null;
     _connSub = null;
     _errorSub = null;
     _chatSub = null;
+    _noticeSub = null;
+    _lobbyRedirectSub = null;
+    _roleReassignSub = null;
     _noticeSub = null;
     if (_ownsOnlineTransport && _onlineTransport != null) {
       await _onlineTransport!.dispose();

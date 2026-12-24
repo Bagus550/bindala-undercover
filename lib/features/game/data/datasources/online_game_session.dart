@@ -81,6 +81,9 @@ class OnlineGameSession implements GameSessionTransport {
   final _errors = StreamController<String>.broadcast();
   final _chatMessages = StreamController<ChatMessage>.broadcast();
   final _notices = StreamController<String>.broadcast();
+  final _lobbyRedirects = StreamController<String>.broadcast();
+  final _roleReassignments =
+      StreamController<RoleReassignmentNotice>.broadcast();
   Stream<String> get roomNotices => _notices.stream;
 
   io.Socket? _socket;
@@ -110,6 +113,13 @@ class OnlineGameSession implements GameSessionTransport {
 
   @override
   Stream<ChatMessage> get chatMessages => _chatMessages.stream;
+
+  @override
+  Stream<String> get lobbyRedirects => _lobbyRedirects.stream;
+
+  @override
+  Stream<RoleReassignmentNotice> get roleReassignments =>
+      _roleReassignments.stream;
 
   Future<io.Socket> _ensureSocket() async {
     if (_socket != null) {
@@ -192,6 +202,30 @@ class OnlineGameSession implements GameSessionTransport {
       if (data is Map && data['message'] != null) {
         _safeAdd(_errors, data['message'].toString());
       }
+    });
+
+    socket.on('returned_to_lobby', (data) {
+      if (_disposed) return;
+      if (data is Map && data['reason'] != null) {
+        _safeAdd(_lobbyRedirects, data['reason'].toString());
+      }
+    });
+
+    socket.on('role_reassigned', (data) {
+      if (_disposed || data is! Map) return;
+      final map = Map<String, dynamic>.from(data);
+      final parsedRole = _parseRole(map['role'] as String?);
+      if (parsedRole == null) return;
+      _safeAdd(
+        _roleReassignments,
+        RoleReassignmentNotice(
+          roomCode: (map['roomCode'] ?? '').toString().toUpperCase(),
+          playerId: (map['playerId'] ?? '').toString(),
+          role: parsedRole,
+          secretWord: map['secretWord'] as String?,
+          replacedName: (map['replacedName'] ?? 'Pemain').toString(),
+        ),
+      );
     });
 
     socket.on('chat_message', (data) {
@@ -483,6 +517,9 @@ class OnlineGameSession implements GameSessionTransport {
     if (!_connectionStatus.isClosed) await _connectionStatus.close();
     if (!_errors.isClosed) await _errors.close();
     if (!_chatMessages.isClosed) await _chatMessages.close();
+    if (!_notices.isClosed) await _notices.close();
+    if (!_lobbyRedirects.isClosed) await _lobbyRedirects.close();
+    if (!_roleReassignments.isClosed) await _roleReassignments.close();
     if (!_notices.isClosed) await _notices.close();
   }
 

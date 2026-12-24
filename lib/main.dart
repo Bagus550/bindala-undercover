@@ -93,6 +93,100 @@ class _GameFlowHostState extends State<GameFlowHost>
       listeners: [
         BlocListener<GameCubit, GameState>(
           listenWhen: (prev, curr) =>
+              prev.lobbyRedirectReason != curr.lobbyRedirectReason &&
+              curr.lobbyRedirectReason != null,
+          listener: (context, state) {
+            final reason = state.lobbyRedirectReason!;
+            context.read<GameCubit>().clearLobbyRedirectReason();
+            showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Kembali ke Room Tunggu'),
+                content: Text(reason),
+                actions: [
+                  FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Mengerti'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        BlocListener<GameCubit, GameState>(
+          listenWhen: (prev, curr) =>
+              prev.roleReassignmentNotice != curr.roleReassignmentNotice &&
+              curr.roleReassignmentNotice != null,
+          listener: (context, state) {
+            final notice = state.roleReassignmentNotice!;
+            context.read<GameCubit>().clearRoleReassignmentNotice();
+            final roleLabel = switch (notice.role) {
+              RoleType.undercover => 'Undercover',
+              RoleType.mrWhite => 'Mr. White',
+              RoleType.civilian => 'Civilian',
+            };
+            final wordText = notice.role == RoleType.mrWhite
+                ? 'Tanpa Kata Rahasia'
+                : (notice.secretWord ?? '-');
+            final detailText = notice.role == RoleType.mrWhite
+                ? 'Dengarkan petunjuk pemain lain untuk menebak kata Civilian.'
+                : 'Sesuaikan petunjukmu dengan kata barumu agar tidak ketahuan!';
+            showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Peran Kamu Berubah!'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Karena ${notice.replacedName} keluar, komposisi pemain disesuaikan dan peranmu sekarang adalah $roleLabel.',
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Theme.of(ctx).colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Kata Rahasia Baru:',
+                            style: Theme.of(ctx).textTheme.labelSmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            wordText,
+                            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(detailText),
+                  ],
+                ),
+                actions: [
+                  FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Mengerti'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        BlocListener<GameCubit, GameState>(
+          listenWhen: (prev, curr) =>
               prev.errorMessage != curr.errorMessage &&
               curr.errorMessage != null,
           listener: (context, state) {

@@ -7,6 +7,7 @@ import '../../domain/entities/role_type.dart';
 import '../../domain/entities/round_phase.dart';
 import '../../domain/entities/vote_result.dart';
 import '../../domain/entities/word_pair.dart';
+import '../../domain/repositories/game_session_repository.dart';
 
 class GameState {
   final RoundPhase phase;
@@ -29,6 +30,8 @@ class GameState {
   final bool isLoading;
   final String? errorMessage;
   final String? noticeMessage;
+  final String? lobbyRedirectReason;
+  final RoleReassignmentNotice? roleReassignmentNotice;
   final bool useTimer;
   final List<String> availableCategories;
   final String? roomCode;
@@ -70,6 +73,8 @@ class GameState {
     this.isLoading = false,
     this.errorMessage,
     this.noticeMessage,
+    this.lobbyRedirectReason,
+    this.roleReassignmentNotice,
     this.useTimer = true,
     this.availableCategories = const [],
     this.roomCode,
@@ -157,6 +162,10 @@ class GameState {
     bool clearError = false,
     String? noticeMessage,
     bool clearNotice = false,
+    String? lobbyRedirectReason,
+    bool clearLobbyRedirectReason = false,
+    RoleReassignmentNotice? roleReassignmentNotice,
+    bool clearRoleReassignmentNotice = false,
     bool? useTimer,
     List<String>? availableCategories,
     String? roomCode,
@@ -213,6 +222,12 @@ class GameState {
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       noticeMessage: clearNotice ? null : (noticeMessage ?? this.noticeMessage),
+      lobbyRedirectReason: clearLobbyRedirectReason
+          ? null
+          : (lobbyRedirectReason ?? this.lobbyRedirectReason),
+      roleReassignmentNotice: clearRoleReassignmentNotice
+          ? null
+          : (roleReassignmentNotice ?? this.roleReassignmentNotice),
       useTimer: useTimer ?? this.useTimer,
       availableCategories: availableCategories ?? this.availableCategories,
       roomCode: clearRoomCode ? null : (roomCode ?? this.roomCode),
